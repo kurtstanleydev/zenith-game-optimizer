@@ -16,6 +16,13 @@ namespace ZenithOptimizer.Services
             @"C:\ProgramData\BlueStacks\bluestacks.conf"
         };
 
+        private static readonly Regex RxRam = new Regex(@"\.ram=""?(\d+)""?", RegexOptions.Compiled);
+        private static readonly Regex RxAstcMode = new Regex(@"\.astc_decoding_mode=""([^""]+)""", RegexOptions.Compiled);
+        private static readonly Regex RxRenderer = new Regex(@"\.graphics_renderer=""([^""]+)""", RegexOptions.Compiled);
+        private static readonly Regex RxMaxFps = new Regex(@"\.max_fps=""?(\d+)""?", RegexOptions.Compiled);
+        private static readonly Regex RxCustomModel = new Regex(@"\.device_custom_model=""([^""]+)""", RegexOptions.Compiled);
+        private static readonly Regex RxCustomBrand = new Regex(@"\.device_custom_brand=""([^""]+)""", RegexOptions.Compiled);
+
         private static bool? _cachedIsAdmin;
         private static string _cachedInstallDir;
         private static string _cachedDataDir;
@@ -122,13 +129,13 @@ namespace ZenithOptimizer.Services
             try
             {
                 string content = File.ReadAllText(path);
-                int ram = ExtractInt(content, @"\.ram=""?(\d+)""?");
-                bool highFps = content.Contains("enable_high_fps=\"1\"");
-                string astcMode = ExtractString(content, @"\.astc_decoding_mode=""([^""]+)""");
-                string renderer = ExtractString(content, @"\.graphics_renderer=""([^""]+)""");
-                int maxFps = ExtractInt(content, @"\.max_fps=""?(\d+)""?");
-                string customModel = ExtractString(content, @"\.device_custom_model=""([^""]+)""");
-                string customBrand = ExtractString(content, @"\.device_custom_brand=""([^""]+)""");
+                int ram = ExtractInt(content, RxRam);
+                bool highFps = content.IndexOf("enable_high_fps=\"1\"", StringComparison.OrdinalIgnoreCase) >= 0;
+                string astcMode = ExtractString(content, RxAstcMode);
+                string renderer = ExtractString(content, RxRenderer);
+                int maxFps = ExtractInt(content, RxMaxFps);
+                string customModel = ExtractString(content, RxCustomModel);
+                string customBrand = ExtractString(content, RxCustomBrand);
                 string deviceDesc = (!string.IsNullOrEmpty(customBrand) && !string.IsNullOrEmpty(customModel))
                     ? string.Format("{0} {1}", customBrand, customModel)
                     : "Preserved User Profile";
@@ -453,22 +460,22 @@ namespace ZenithOptimizer.Services
             }
         }
 
-        private string ExtractString(string content, string pattern)
+        private string ExtractString(string content, Regex regex)
         {
             try
             {
-                Match match = Regex.Match(content, pattern);
+                Match match = regex.Match(content);
                 if (match.Success && match.Groups.Count > 1) return match.Groups[1].Value.Trim();
             }
             catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
             return string.Empty;
         }
 
-        private int ExtractInt(string content, string pattern)
+        private int ExtractInt(string content, Regex regex)
         {
             try
             {
-                Match match = Regex.Match(content, pattern);
+                Match match = regex.Match(content);
                 if (match.Success && match.Groups.Count > 1)
                 {
                     int val;

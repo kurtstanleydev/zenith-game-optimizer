@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -25,21 +26,23 @@ namespace ZenithOptimizer.Services.Tuners
 
         private static readonly object _exeCacheLock = new object();
         private static readonly Dictionary<string, string> _exePathCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Regex NextSectionRegex = new Regex(@"(?m)^\[[^\]]+\]", RegexOptions.Compiled);
+        private static readonly ConcurrentDictionary<string, Regex> _regexCache = new ConcurrentDictionary<string, Regex>(StringComparer.Ordinal);
 
-        [DllImport("dnsapi.dll", EntryPoint = "DnsFlushResolverCache")]
-        private static extern int DnsFlushResolverCache();
+        private static Regex GetCachedRegex(string pattern, RegexOptions options)
+        {
+            string ck = ((int)options).ToString(CultureInfo.InvariantCulture) + ":" + pattern;
+            Regex rx;
+            if (_regexCache.TryGetValue(ck, out rx)) return rx;
+            if (_regexCache.Count >= 256) _regexCache.Clear();
+            return (_regexCache[ck] = new Regex(pattern, options));
+        }
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
-
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        private static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CloseHandle(IntPtr hObject);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetLogicalProcessorInformationEx(int relationshipType, IntPtr buffer, ref int returnedLength);
+        [DllImport("dnsapi.dll", EntryPoint = "DnsFlushResolverCache")] private static extern int DnsFlushResolverCache();
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr hObject);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetLogicalProcessorInformationEx(int relationshipType, IntPtr buffer, ref int returnedLength);
 
         public static bool IsProcessRunning(string processBaseName)
         {
@@ -81,12 +84,7 @@ namespace ZenithOptimizer.Services.Tuners
 
         public static void BackupConfig(string path)
         {
-            try
-            {
-                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
-                string bak = path + ".zenith.bak";
-                if (!File.Exists(bak)) File.Copy(path, bak);
-            }
+            try { if (string.IsNullOrEmpty(path) || !File.Exists(path)) return; string bak = path + ".zenith.bak"; if (!File.Exists(bak)) File.Copy(path, bak); }
             catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
         }
 
@@ -98,8 +96,7 @@ namespace ZenithOptimizer.Services.Tuners
                 string bak = path + ".zenith.bak";
                 if (!File.Exists(bak)) { message = "No previous configuration backup found."; return false; }
                 WriteFileAtomic(path, File.ReadAllText(bak));
-                message = successMsg;
-                return true;
+                message = successMsg; return true;
             }
             catch (Exception ex) { message = "Failed to restore backup: " + ex.Message; return false; }
         }
@@ -107,21 +104,23 @@ namespace ZenithOptimizer.Services.Tuners
         public static string ReplaceOrInsert(string content, string section, string key, string value)
         {
             if (content == null) content = string.Empty;
-            Match secMatch = Regex.Match(content, @"(?m)^\[\s*" + Regex.Escape(section) + @"\s*\]", RegexOptions.IgnoreCase);
-            string keyLinePattern = @"(?m)^([ \t]*" + Regex.Escape(key) + @"[ \t]*=[ \t]*)(?:""[^""\r\n]*""|'[^'\r\n]*'|[+-]?\d+(?:\.\d+)?|true|false|[^\r\n]*)";
+            Match secMatch = content.IndexOf(section, StringComparison.OrdinalIgnoreCase) >= 0
+                ? GetCachedRegex(@"(?m)^\[\s*" + Regex.Escape(section) + @"\s*\]", RegexOptions.IgnoreCase).Match(content) : Match.Empty;
             if (!secMatch.Success)
             {
                 string prefix = string.IsNullOrEmpty(content) || content.EndsWith("\r\n") || content.EndsWith("\n") ? "" : "\r\n";
                 return content + prefix + "[" + section + "]\r\n" + key + "=" + value + "\r\n";
             }
             int bodyStart = secMatch.Index + secMatch.Length;
-            Match nextSec = Regex.Match(content.Substring(bodyStart), @"(?m)^\[[^\]]+\]");
-            int bodyLen = nextSec.Success ? nextSec.Index : (content.Length - bodyStart);
+            Match nextSec = NextSectionRegex.Match(content, bodyStart);
+            int bodyLen = nextSec.Success ? (nextSec.Index - bodyStart) : (content.Length - bodyStart);
             string body = content.Substring(bodyStart, bodyLen);
-            if (Regex.IsMatch(body, keyLinePattern, RegexOptions.IgnoreCase))
+            if (body.IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                string updated = Regex.Replace(body, keyLinePattern, "$1" + value, RegexOptions.IgnoreCase);
-                return content.Substring(0, bodyStart) + updated + content.Substring(bodyStart + bodyLen);
+                Regex keyRx = GetCachedRegex(@"(?m)^([ \t]*" + Regex.Escape(key) + @"[ \t]*=[ \t]*)(?:""[^""\r\n]*""|'[^'\r\n]*'|[+-]?\d+(?:\.\d+)?|true|false|[^\r\n]*)", RegexOptions.IgnoreCase);
+                bool matched = false;
+                string updated = keyRx.Replace(body, delegate(Match m) { matched = true; return m.Groups[1].Value + value; });
+                if (matched) return content.Substring(0, bodyStart) + updated + content.Substring(bodyStart + bodyLen);
             }
             return content.Substring(0, bodyStart) + "\r\n" + key + "=" + value + content.Substring(bodyStart);
         }
@@ -131,8 +130,9 @@ namespace ZenithOptimizer.Services.Tuners
             if (string.IsNullOrEmpty(path) || !File.Exists(path)) { message = "Config file not found."; return false; }
             try
             {
-                BackupConfig(path);
-                WriteFileAtomic(path, transform(File.ReadAllText(path)));
+                string orig = File.ReadAllText(path);
+                string updated = transform(orig);
+                if (!string.Equals(orig, updated, StringComparison.Ordinal)) { BackupConfig(path); WriteFileAtomic(path, updated); }
                 message = successMsg;
                 return true;
             }
@@ -140,7 +140,7 @@ namespace ZenithOptimizer.Services.Tuners
         }
 
         public static bool UpdateIniSetting(string iniPath, string section, string key, string value, string successMsg, out string message) { return TransformConfigFile(iniPath, delegate(string t) { return ReplaceOrInsert(t, section, key, value); }, successMsg, out message); }
-        public static bool UpdateRegexInFile(string filePath, string pattern, string replacement, string successMsg, out string message) { return TransformConfigFile(filePath, delegate(string t) { return Regex.Replace(t, pattern, replacement); }, successMsg, out message); }
+        public static bool UpdateRegexInFile(string filePath, string pattern, string replacement, string successMsg, out string message) { return TransformConfigFile(filePath, delegate(string t) { return GetCachedRegex(pattern, RegexOptions.None).Replace(t, replacement); }, successMsg, out message); }
 
         public static long CleanFolderFiles(string folder)
         {
@@ -166,12 +166,7 @@ namespace ZenithOptimizer.Services.Tuners
 
         public static bool FlushSystemDns(out string message)
         {
-            try
-            {
-                DnsFlushResolverCache();
-                message = "Windows DNS Resolver Cache flushed (eliminated stale server routing).";
-                return true;
-            }
+            try { DnsFlushResolverCache(); message = "Windows DNS Resolver Cache flushed (eliminated stale server routing)."; return true; }
             catch (Exception ex) { message = "DNS Flush: " + ex.Message; return false; }
         }
 
@@ -487,9 +482,13 @@ namespace ZenithOptimizer.Services.Tuners
             if (trimmed.StartsWith("{") || key.StartsWith("FFlag") || key.StartsWith("DFInt") || key.StartsWith("FInt") || key.StartsWith("DFFlag"))
                 return UpdateJsonSetting(content, key, value);
             if (key.StartsWith("bst.") && !value.StartsWith("\"")) value = "\"" + value + "\"";
-            string pattern = @"(?m)^(" + Regex.Escape(key) + @"=)(.*)";
-            if (Regex.IsMatch(content, pattern))
-                return Regex.Replace(content, pattern, delegate(Match m) { return m.Groups[1].Value + value; });
+            if (content.IndexOf(key, StringComparison.Ordinal) >= 0)
+            {
+                Regex rx = GetCachedRegex(@"(?m)^(" + Regex.Escape(key) + @"=)(.*)", RegexOptions.None);
+                bool matched = false;
+                string updated = rx.Replace(content, delegate(Match m) { matched = true; return m.Groups[1].Value + value; });
+                if (matched) return updated;
+            }
             return key.StartsWith("bst.") ? content : (content + "\r\n" + key + "=" + value);
         }
     }

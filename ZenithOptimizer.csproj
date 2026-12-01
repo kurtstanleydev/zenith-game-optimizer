@@ -149,7 +149,6 @@
     <Compile Include="Services\Tuners\TunerHelper.cs" />
     <Compile Include="Services\Tuners\ProcessTunerHelper.cs" />
     <Compile Include="Services\Tuners\RobloxTuner.cs" />
-    <Compile Include="Services\Tuners\RobloxTuner.Sniper.cs" />
     <Compile Include="Services\Tuners\RobloxTuner.Legacy.cs" />
     <Compile Include="Services\Tuners\BlueStacksTuner.cs" />
     <Compile Include="Services\Tuners\LeagueTuner.cs" />
@@ -158,13 +157,7 @@
     <Compile Include="Services\Tuners\OtherGamesTuner.cs" />
     <Compile Include="Services\Tuners\OtherGamesTuner.Cs2.cs" />
     <Compile Include="Services\Tuners\GameSpecificTunerService.cs" />
-    <Compile Include="Services\Tuners\GameSpecificTunerService.BlueStacks.cs" />
-    <Compile Include="Services\Tuners\GameSpecificTunerService.Roblox.cs" />
-    <Compile Include="Services\Tuners\GameSpecificTunerService.League.cs" />
-    <Compile Include="Services\Tuners\GameSpecificTunerService.Valorant.cs" />
-    <Compile Include="Services\Tuners\GameSpecificTunerService.Tekken.cs" />
-    <Compile Include="Services\Tuners\GameSpecificTunerService.OtherGames.cs" />
-    <Compile Include="Services\Tuners\GameSpecificTunerService.CombatAndQueries.cs" />
+    <Compile Include="Services\Tuners\GameSpecificTunerService.Games.cs" />
     <Compile Include="Services\ProcessMonitorService.cs" />
     <Compile Include="Services\ProcessMonitorService.Telemetry.cs" />
     <Compile Include="Services\ProcessMonitorService.Optimization.cs" />

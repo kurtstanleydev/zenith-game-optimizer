@@ -1,8 +1,7 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Text.RegularExpressions;
 
 namespace ZenithOptimizer.Services.Tuners
 {
@@ -38,8 +37,13 @@ namespace ZenithOptimizer.Services.Tuners
                 if (File.Exists(analyticsFile))
                 {
                     string content = File.ReadAllText(analyticsFile);
-                    content = Regex.Replace(content, @"<bool name=""bSendAnalytics"">true</bool>", @"<bool name=""bSendAnalytics"">false</bool>");
-                    TunerHelper.WriteFileAtomic(analyticsFile, content);
+                    const string enabledTag = "<bool name=\"bSendAnalytics\">true</bool>";
+                    const string disabledTag = "<bool name=\"bSendAnalytics\">false</bool>";
+                    if (content.IndexOf(enabledTag, StringComparison.Ordinal) >= 0)
+                    {
+                        content = content.Replace(enabledTag, disabledTag);
+                        TunerHelper.WriteFileAtomic(analyticsFile, content);
+                    }
                     message = "Roblox background diagnostic telemetry disabled (saves background bandwidth).";
                     return true;
                 }
@@ -188,15 +192,7 @@ namespace ZenithOptimizer.Services.Tuners
             }
         }
 
-        public bool ForceRobloxHighPerformanceGpu(out string message)
-        {
-            return TunerHelper.SetWindowsGpuPreference("RobloxPlayerBeta.exe", 2, out message);
-        }
 
-        public bool TuneFoliageCutoffDistance(int distance, out string message)
-        {
-            return SetFastFlag("DFIntDebugForceFoliageCutoffDistance", distance, string.Format("Foliage and tree render distance cutoff set to {0} studs.", distance), out message);
-        }
 
         public bool ApplyRobloxUltraPotatoPreset(out string message)
         {

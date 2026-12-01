@@ -9,7 +9,9 @@ namespace ZenithOptimizer.Services.Tuners
     public static class ProcessTunerHelper
     {
         private const uint PROCESS_SET_INFORMATION = 0x0200;
+        private const int ProcessMemoryPriority = 0;
         private const int ProcessPowerThrottling = 4;
+        private const uint MEMORY_PRIORITY_NORMAL = 5;
         private const uint PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1;
         private const uint PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1;
 
@@ -21,11 +23,20 @@ namespace ZenithOptimizer.Services.Tuners
             public uint StateMask;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MEMORY_PRIORITY_INFORMATION
+        {
+            public uint MemoryPriority;
+        }
+
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetProcessInformation(IntPtr hProcess, int processInformationClass, ref PROCESS_POWER_THROTTLING_STATE processInformation, uint processInformationSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetProcessInformation(IntPtr hProcess, int processInformationClass, ref MEMORY_PRIORITY_INFORMATION processInformation, uint processInformationSize);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetProcessPriorityBoost(IntPtr hProcess, bool bDisablePriorityBoost);
@@ -34,9 +45,10 @@ namespace ZenithOptimizer.Services.Tuners
         private static extern bool CloseHandle(IntPtr hObject);
 
         private static readonly uint PowerThrottlingStateSize = (uint)Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE));
+        private static readonly uint MemoryPriorityInfoSize = (uint)Marshal.SizeOf(typeof(MEMORY_PRIORITY_INFORMATION));
 
         /// <summary>
-        /// Applies zero-drawback low-latency runtime flags (EcoQoS OFF + PriorityBoost ON)
+        /// Applies zero-drawback low-latency runtime flags (EcoQoS OFF + MemoryPriority NORMAL(5) + PriorityBoost ON)
         /// using a single PROCESS_SET_INFORMATION handle with guaranteed handle disposal.
         /// </summary>
         public static bool TryApplyLowLatencyFlags(int processId)
@@ -52,9 +64,14 @@ namespace ZenithOptimizer.Services.Tuners
                     ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
                     StateMask = 0
                 };
+                MEMORY_PRIORITY_INFORMATION memInfo = new MEMORY_PRIORITY_INFORMATION
+                {
+                    MemoryPriority = MEMORY_PRIORITY_NORMAL
+                };
                 bool ecoOk = SetProcessInformation(hProc, ProcessPowerThrottling, ref state, PowerThrottlingStateSize);
+                bool memOk = SetProcessInformation(hProc, ProcessMemoryPriority, ref memInfo, MemoryPriorityInfoSize);
                 bool boostOk = SetProcessPriorityBoost(hProc, false);
-                return ecoOk || boostOk;
+                return ecoOk || memOk || boostOk;
             }
             catch (Exception exDiag)
             {

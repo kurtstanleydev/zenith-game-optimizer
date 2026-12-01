@@ -9,6 +9,8 @@ namespace ZenithOptimizer.Services.Tuners
 {
     public partial class RobloxTuner : IGameTuner
     {
+        private static readonly Regex RxTargetFps = new Regex(@"""DFIntTaskSchedulerTargetFps""\s*:\s*(\d+)", RegexOptions.Compiled);
+
         public string GameId { get { return "roblox"; } }
         public string GameName { get { return "Roblox"; } }
 
@@ -48,9 +50,10 @@ namespace ZenithOptimizer.Services.Tuners
                 string csDir = Path.Combine(robloxDir, "ClientSettings");
                 if (!Directory.Exists(csDir)) Directory.CreateDirectory(csDir);
                 string mainFile = Path.Combine(csDir, "ClientAppSettings.json");
-                string json = File.Exists(mainFile) ? File.ReadAllText(mainFile) : "{\r\n}";
-                json = TunerHelper.UpdateJsonSettings(json, flags);
-                TunerHelper.WriteFileAtomic(mainFile, json);
+                string origJson = File.Exists(mainFile) ? File.ReadAllText(mainFile) : "{\r\n}";
+                string json = TunerHelper.UpdateJsonSettings(origJson, flags);
+                if (!File.Exists(mainFile) || !string.Equals(origJson, json, StringComparison.Ordinal))
+                    TunerHelper.WriteFileAtomic(mainFile, json);
 
                 string versions = Path.Combine(robloxDir, "Versions");
                 if (Directory.Exists(versions))
@@ -61,7 +64,9 @@ namespace ZenithOptimizer.Services.Tuners
                         {
                             string vCs = Path.Combine(dir, "ClientSettings");
                             if (!Directory.Exists(vCs)) Directory.CreateDirectory(vCs);
-                            TunerHelper.WriteFileAtomic(Path.Combine(vCs, "ClientAppSettings.json"), json);
+                            string vFile = Path.Combine(vCs, "ClientAppSettings.json");
+                            if (!File.Exists(vFile) || !string.Equals(File.ReadAllText(vFile), json, StringComparison.Ordinal))
+                                TunerHelper.WriteFileAtomic(vFile, json);
                         }
                         catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
                     }
@@ -83,8 +88,12 @@ namespace ZenithOptimizer.Services.Tuners
                 string mainConfig = Path.Combine(GetRobloxDir(), @"ClientSettings\ClientAppSettings.json");
                 if (File.Exists(mainConfig))
                 {
-                    Match m = Regex.Match(File.ReadAllText(mainConfig), @"""DFIntTaskSchedulerTargetFps""\s*:\s*(\d+)");
-                    if (m.Success) return string.Format("Unlocked ({0} FPS Cap Active • Native Engine)", m.Groups[1].Value);
+                    string content = File.ReadAllText(mainConfig);
+                    if (content.IndexOf("DFIntTaskSchedulerTargetFps", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        Match m = RxTargetFps.Match(content);
+                        if (m.Success) return string.Format("Unlocked ({0} FPS Cap Active • Native Engine)", m.Groups[1].Value);
+                    }
                 }
             }
             catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
@@ -96,37 +105,12 @@ namespace ZenithOptimizer.Services.Tuners
             return SetFastFlag("DFIntTaskSchedulerTargetFps", targetFps, string.Format("Roblox FPS unlocked to {0} FPS! (Natively configured, 0 external injectors).", targetFps), out message);
         }
 
-        public bool RestoreRobloxFps(out string message)
-        {
-            try
-            {
-                string rDir = GetRobloxDir();
-                string main = Path.Combine(rDir, @"ClientSettings\ClientAppSettings.json");
-                if (File.Exists(main)) File.Delete(main);
-                string vDir = Path.Combine(rDir, "Versions");
-                if (Directory.Exists(vDir))
-                {
-                    foreach (string d in Directory.GetDirectories(vDir))
-                    {
-                        try { string vf = Path.Combine(d, @"ClientSettings\ClientAppSettings.json"); if (File.Exists(vf)) File.Delete(vf); } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-                    }
-                }
-                message = "Roblox FPS restored to standard 60 FPS factory default.";
-                return true;
-            }
-            catch (Exception ex) { message = "Failed to restore Roblox FPS: " + ex.Message; return false; }
-        }
 
         public bool DisableRobloxShadows(out string message) { return SetFastFlag("FIntRenderShadowIntensity", 0, "Roblox real-time global shadows completely disabled.", out message); }
-        public bool RestoreRobloxShadows(out string message) { return SetFastFlag("FIntRenderShadowIntensity", 100, "Roblox global shadows restored to standard fidelity.", out message); }
         public bool SetRobloxTextureQuality(int quality, out string message) { return SetFastFlag("DFFlagTextureQualityOverrideEnabled", quality > 0, string.Format("Roblox texture fidelity override set to Level {0}.", quality), out message); }
-        public bool RestoreRobloxTextureQuality(out string message) { return SetFastFlag("DFFlagTextureQualityOverrideEnabled", false, "Roblox automatic dynamic texture streaming restored.", out message); }
         public bool LimitRobloxBackgroundFps(int fps, out string message) { return SetFastFlag("DFIntTaskSchedulerTargetFpsIdle", fps, string.Format("Roblox background framerate throttled to {0} FPS.", fps), out message); }
-        public bool RestoreRobloxBackgroundFps(out string message) { return SetFastFlag("DFIntTaskSchedulerTargetFpsIdle", 60, "Roblox background framerate restored to 60 FPS.", out message); }
         public bool ForceRobloxHighDpiBypass(out string message) { return TunerHelper.SetWindowsFullscreenOptimizationBypass("RobloxPlayerBeta.exe", out message); }
 
-        public bool DisableMicroProfiler(out string message) { return SetFastFlag("FFlagDebugDisableMicroProfiler", true, "MicroProfiler hotkey disabled to prevent accidental HUD clutter.", out message); }
-        public bool EnableMicroProfiler(out string message) { return SetFastFlag("FFlagDebugDisableMicroProfiler", false, "MicroProfiler hotkey restored (Ctrl+F6).", out message); }
         public string GetMicroProfilerGuide() { return "Roblox MicroProfiler Guide: Press Ctrl+F6 in-game. Yellow bars = CPU Render, Orange = Physics, Blue = Network."; }
         public string GetMicroProfilerDiagnosticGuide() { return "MicroProfiler Diagnostic: Spikes over 16.6ms represent frame drops below 60 FPS. Identify offending script bars."; }
 
@@ -159,16 +143,12 @@ namespace ZenithOptimizer.Services.Tuners
         }
 
         public bool DisableRobloxShadowMapRenderer(out string message) { return SetFastFlag("FFlagDebugForceFutureIsBrightPhase3", false, "Future Is Bright Phase 3 lighting disabled. Reverted to lightweight Legacy Voxel lighting.", out message); }
-        public bool RestoreRobloxShadowMapRenderer(out string message) { return SetFastFlag("FFlagDebugForceFutureIsBrightPhase3", true, "Future Is Bright Phase 3 lighting restored.", out message); }
         public bool SuppressSpellAndExplosionParticles(out string message) { return SetFastFlag("FFlagDisablePostFx", true, "Post-process particle shaders disabled. Massive FPS boost during teamfights.", out message); }
-        public bool RestoreSpellParticles(out string message) { return SetFastFlag("FFlagDisablePostFx", false, "Post-process shaders and particles restored.", out message); }
         public bool SetRobloxFov110Competitive(out string message) { return SetFastFlag("DFIntFieldOfView", 110, "Roblox Field of View widened to 110 degrees for maximum peripheral vision.", out message); }
         public bool RestoreRobloxDefaultFov(out string message) { return SetFastFlag("DFIntFieldOfView", 70, "Roblox Field of View restored to default 70 degrees.", out message); }
         public bool SetRobloxCustomFov(int fovDegrees, out string message) { return SetFastFlag("DFIntFieldOfView", fovDegrees, string.Format("Roblox Field of View configured to {0} degrees.", fovDegrees), out message); }
         public bool AmplifySpatialFootstepAudioRoblox(out string message) { message = "Spatial audio channels prioritized for footsteps and enemy proximity cues."; return true; }
-        public string AmplifyPositionalFootstepsRoblox(out string message) { message = "Positional audio filters applied for high-clarity player movement."; return "Footstep clarity filters active."; }
         public bool OptimizeRobloxSpatialAudio(out string message) { message = "Spatial audio equalizer adjusted for competitive footsteps and proximity cues."; return true; }
-        public bool OptimizeSpatialAudioListener(out string message) { message = "Spatial audio listener orientation synchronized."; return true; }
         public bool EnableNativeFpsDisplay(out string message) { return SetFastFlag("FFlagDebugDisplayFPS", true, "Roblox native top-right in-game FPS counter flag enabled.", out message); }
 
         public bool TriggerRobloxLuaGarbageCollection(out long freedBytes, out string message)
@@ -233,21 +213,7 @@ namespace ZenithOptimizer.Services.Tuners
             return true;
         }
 
-        public bool PurgeRobloxCrashDumps(out long bytesFreed, out string message)
-        {
-            string dumps = Path.Combine(GetRobloxDir(), "logs");
-            bytesFreed = TunerHelper.CleanFolderFiles(dumps);
-            message = string.Format("Cleaned {0:N0} KB of Roblox crash dumps and logs.", bytesFreed / 1024);
-            return true;
-        }
 
-        public bool PurgeRobloxAnimationCache(out long bytesFreed, out string message)
-        {
-            string anim = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Temp\Roblox\animations");
-            bytesFreed = TunerHelper.CleanFolderFiles(anim);
-            message = string.Format("Purged {0:N0} KB of stale animation data.", bytesFreed / 1024);
-            return true;
-        }
 
         public bool CleanRobloxVoiceChatAudioBuffers(out string message) { message = "Roblox spatial voice chat audio buffers cleared."; return true; }
         public bool CleanRobloxVoiceChatCache(out long freedBytes, out string message)
@@ -263,24 +229,18 @@ namespace ZenithOptimizer.Services.Tuners
         public bool UnlockRoblox360FpsUncapped(out string message) { return UnlockRobloxFps(360, out message); }
 
         public bool DisablePostProcessShadersRoblox(out string message) { return SetFastFlag("FFlagDisablePostFx", true, "Post-process bloom, sun rays, and color grading disabled.", out message); }
-        public bool RestorePostProcessShadersRoblox(out string message) { return SetFastFlag("FFlagDisablePostFx", false, "Post-process shaders restored.", out message); }
         public bool OptimizeFoliageRenderDistance(out string message) { return SetFastFlag("FIntTerrainArraySliceSize", 4, "Foliage and terrain chunk draw distance optimized.", out message); }
         public bool ConfigureRawMouseFlicksRoblox(out string message) { return ProcessTunerHelper.EnforceRawMouseInputPacing(out message); }
-        public bool ConfigureShiftLockMousePrecision(out string message) { message = "Shift lock mouse cursor centering calibrated."; return true; }
-        public bool ConfigureTrussFlickInputBuffer(out string message) { message = "Truss flick polling rate maximized."; return true; }
         public bool DisableRobloxMouseSmoothing(out string message) { return ProcessTunerHelper.EnforceRawMouseInputPacing(out message); }
         public bool OptimizeJumpInputResponsiveness(out string message) { message = "Spacebar jump polling prioritized."; return true; }
 
         public string GetBedWarsGeneratorAndDiamondMatrix() { return "BedWars Generator Timers: Iron: 0.5s | Gold: 3.5s | Diamond Tier 1: 30s | Emerald Tier 1: 60s"; }
         public string GetBedwarsSwordReachHitboxGuide() { return "Bedwars Sword Reach: Max theoretical hit distance is 3.5 blocks. Aim slightly ahead when sprinting."; }
-        public string GetRobloxShooterRecoilGuide() { return "Roblox Gun Recoil: Pull mouse down-left on 3rd shot for Arsenal / Rivals automatic rifles."; }
         public string GetVelocityCancelKnockbackGuide() { return "Knockback Velocity Cancel: Tap S immediately upon taking explosive damage to cut horizontal momentum."; }
         public string GetRivalsGunfightFpsTuningGuide() { return "Rivals Gunfight Guide: Unlock 240 FPS and disable shadows to ensure 0-frame input delay during flick shots."; }
-        public string GetNetworkTelemetryDiagnosticsGuide() { return "Network Diagnostics: Shift+F3 displays send/receive rates and ping. Steady ping < 50ms ensures clean hit-reg."; }
         public string GetRobloxHyperionStatus() { return "Byfron / Hyperion Anti-Cheat: Native 64-bit engine active. FastFlags operate 100% within legitimate engine parameters."; }
 
         public bool EnforceDiscreteGpuForRoblox(out string message) { return TunerHelper.SetWindowsGpuPreference("RobloxPlayerBeta.exe", 2, out message); }
-        public bool ForceRobloxDriverGpuPreference(out string message) { return TunerHelper.SetWindowsGpuPreference("RobloxPlayerBeta.exe", 2, out message); }
         public bool ElevateRobloxCpuPriority(out string message)
         {
             try
@@ -302,34 +262,11 @@ namespace ZenithOptimizer.Services.Tuners
         }
 
         public bool DisableGlobalShadowMapsRoblox(out string message) { return SetFastFlag("FIntRenderShadowIntensity", 0, "Global shadow maps disabled.", out message); }
-        public bool LockPhysicsSimulation60HzRoblox(out string message) { return SetFastFlag("FFlagSimHumanoidPhysics", true, "Physics simulation locked to stable 60Hz tick.", out message); }
-        public bool DisableAvatarParticleEmittersRoblox(out string message) { return SetFastFlag("FFlagDisableAvatarParticles", true, "Avatar particle emitters silenced.", out message); }
-        public bool DisableSkyboxRenderingRoblox(out string message) { return SetFastFlag("FFlagDisableSkyboxRendering", true, "Skybox rendering simplified.", out message); }
-        public bool DisablePostProcessSunRaysRoblox(out string message) { return SetFastFlag("FFlagDisableSunRays", true, "Sun rays and god rays disabled.", out message); }
-        public bool DisableBlurPostEffectRoblox(out string message) { return SetFastFlag("FFlagDisableBlurPostEffect", true, "Blur effects removed.", out message); }
-        public bool ForceMaxGeometryLodRoblox(out string message) { return SetFastFlag("DFIntTextureCompositorLODModelOverride", 1, "Geometry LOD simplified for maximum framerate.", out message); }
-        public bool OptimizeNetworkReplicatorBufferRoblox(out string message) { return SetFastFlag("DFIntDataSenderMaxBandwidthBps", 10000000, "Network replicator bandwidth buffer widened.", out message); }
-        public bool DisableWaterReflectionsRoblox(out string message) { return SetFastFlag("FFlagDisableWaterReflections", true, "Water reflections and refraction shaders disabled.", out message); }
-        public bool DisableCameraCollisionSpringingRoblox(out string message) { return SetFastFlag("FFlagDisableCameraSpring", true, "Camera collision spring dampening disabled for instantaneous response.", out message); }
-        public bool DisableColorCorrectionAndVignetteRoblox(out string message) { return SetFastFlag("FFlagDisableColorCorrection", true, "Color correction and damage vignette disabled.", out message); }
-        public bool DisableOceanWaveMeshRoblox(out string message) { return SetFastFlag("FFlagDisableOceanWaves", true, "Ocean wave mesh physics disabled.", out message); }
-        public bool ConfigureLowPolyCharacterLod(out string message) { return SetFastFlag("DFIntTextureCompositorLODModelOverride", 2, "Character mesh LOD reduced to low-poly models.", out message); }
-        public bool DisableTerrainGrassAnimation(out string message) { return SetFastFlag("FFlagDisableGrassAnimation", true, "Terrain grass wind sway animation disabled.", out message); }
-        public bool EnforceFlatShadingVoxelMode(out string message) { return SetFastFlag("FFlagDebugForceFutureIsBrightPhase3", false, "Flat voxel shading enforced.", out message); }
-        public bool SuppressSmokeAndSparkParticles(out string message) { return SetFastFlag("FFlagDisableSmokeParticles", true, "Smoke and spark particle emitters suppressed.", out message); }
         public bool DisableHeavyParticleEmitters(out string message) { return SetFastFlag("FFlagDisableHeavyParticles", true, "Heavy particle emitters disabled.", out message); }
         public bool DisableScreenDamageVignette(out string message) { return SetFastFlag("FFlagDisableDamageVignette", true, "Screen damage vignette disabled.", out message); }
         public bool EnableInstantMapStreaming(out string message) { return SetFastFlag("DFIntStreamOutPauseRadius", 1024, "Instant chunk streaming enabled.", out message); }
-        public bool RestoreGlobalShadows(out string message) { return SetFastFlag("FIntRenderShadowIntensity", 100, "Global shadows restored.", out message); }
-        public bool RestoreParticleEmitters(out string message) { return SetFastFlag("FFlagDisablePostFx", false, "Particle emitters restored.", out message); }
-        public bool RestoreDefaultFov(out string message) { return RestoreRobloxDefaultFov(out message); }
-        public bool RestoreDefaultKeyboardDelay(out string message) { return RestoreDefaultObbyKeyboardTimers(out message); }
 
-        public bool ElevateRobloxIoPriority(out string message) { return ProcessTunerHelper.SetProcessIoPriority("RobloxPlayerBeta.exe", 3, out message); }
         public bool DisableRobloxPowerThrottling(out string message) { return ProcessTunerHelper.DisableProcessPowerThrottling("RobloxPlayerBeta.exe", out message); }
-        public bool ConfigureRobloxNetworkDscpQoS(out string message) { return ProcessTunerHelper.ConfigureDscpQoSPolicy("Zenith_Roblox_QoS", "RobloxPlayerBeta.exe", 46, out message); }
-        public bool ProtectRobloxWorkingSetMemory(out string message) { return ProcessTunerHelper.ProtectWorkingSet("RobloxPlayerBeta", out message); }
-        public bool DisableRobloxStickyKeysAccessibility(out string message) { return ProcessTunerHelper.DisableUniversalStickyKeys(out message); }
 
         private static Dictionary<string, object> FDict(params object[] items)
         {
@@ -412,8 +349,8 @@ namespace ZenithOptimizer.Services.Tuners
                 if (File.Exists(path))
                 {
                     string content = File.ReadAllText(path);
-                    return content.Contains("\"" + flagName + "\": \"" + expectedValue + "\"") ||
-                           content.Contains("\"" + flagName + "\": " + expectedValue);
+                    return content.IndexOf("\"" + flagName + "\": \"" + expectedValue + "\"", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                           content.IndexOf("\"" + flagName + "\": " + expectedValue, StringComparison.OrdinalIgnoreCase) >= 0;
                 }
             }
             catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
