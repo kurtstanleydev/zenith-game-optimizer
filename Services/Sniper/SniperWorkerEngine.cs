@@ -145,7 +145,9 @@ namespace ZenithOptimizer.Services.Sniper
             {
                 int delayMs = Math.Max(0, (int)((countdownSeconds - 0.25) * 1000));
                 if (log != null) log(string.Format("Auction Timer Snipe armed for {0:F1}s countdown (firing at -250ms latency margin)", countdownSeconds));
-                try { await Task.Delay(delayMs, token); } catch { return; }
+                try { await Task.Delay(delayMs, token); }
+                catch (OperationCanceledException) { return; }
+                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); return; }
                 if (token.IsCancellationRequested) return;
                 for (int i = 0; i < burstCount; i++)
                 {

@@ -50,13 +50,17 @@ namespace ZenithOptimizer.Models
                 try
                 {
                     using (var searcher = new ManagementObjectSearcher("SELECT NumberOfCores, NumberOfLogicalProcessors FROM Win32_Processor"))
+                    using (var results = searcher.Get())
                     {
-                        foreach (ManagementObject obj in searcher.Get())
+                        foreach (ManagementObject obj in results)
                         {
-                            object nc = obj["NumberOfCores"];
-                            object nlp = obj["NumberOfLogicalProcessors"];
-                            if (nc != null) phys += Convert.ToInt32(nc);
-                            if (nlp != null) logi += Convert.ToInt32(nlp);
+                            using (obj)
+                            {
+                                object nc = obj["NumberOfCores"];
+                                object nlp = obj["NumberOfLogicalProcessors"];
+                                if (nc != null) phys += Convert.ToInt32(nc);
+                                if (nlp != null) logi += Convert.ToInt32(nlp);
+                            }
                         }
                     }
                 }

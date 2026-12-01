@@ -4,6 +4,35 @@ using System.IO;
 
 namespace ZenithOptimizer.Models
 {
+    public class CustomGameEntry
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public string Category { get; set; }
+        public string ProcessName { get; set; }
+        public string ExecutablePath { get; set; }
+
+        public GameProfile ToGameProfile()
+        {
+            string cleanName = (Name ?? "").Trim();
+            string cleanProc = (ProcessName ?? "").Replace(".exe", "").Trim();
+            var profile = new GameProfile
+            {
+                Id = string.IsNullOrEmpty(Id) ? ("custom_" + Guid.NewGuid().ToString("N").Substring(0, 8)) : Id,
+                Name = cleanName,
+                Category = string.IsNullOrWhiteSpace(Category) ? "Custom Game" : Category.Trim(),
+                Description = "Custom profile for " + cleanName + ". Auto-allocates high priority and 0.500ms timer.",
+                OptimizationBadge = "Custom Optimized",
+                TargetPacing = "High Precision",
+                IsCustom = true,
+                IsInstalled = string.IsNullOrEmpty(ExecutablePath) || File.Exists(ExecutablePath),
+                DetectedExecutablePath = ExecutablePath
+            };
+            if (!string.IsNullOrEmpty(cleanProc)) profile.ProcessNames.Add(cleanProc);
+            return profile;
+        }
+    }
+
     public class OptimizationSettings
     {
         public bool AutoOptimizeOnGameLaunch { get; set; }
@@ -28,6 +57,7 @@ namespace ZenithOptimizer.Models
         public string GameSortMode { get; set; }
         public List<string> FavoriteGameIds { get; set; }
         public List<string> CustomGameOrder { get; set; }
+        public List<CustomGameEntry> SavedCustomGames { get; set; }
 
         // Roblox Auction Sweet-Spot Sniper Settings
         public int SniperSensorX { get; set; }
@@ -78,13 +108,14 @@ namespace ZenithOptimizer.Models
             EnableWindowsGameMode = true;
             MinimizeToSystemTray = true;
             EnableLaptopThermalGuard = false;
-            Theme = "Light";
+            Theme = "Dark";
             ToolActiveStates = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
             GameViewMode = "Cards";
             GameSortMode = "Installed";
             FavoriteGameIds = new List<string>();
             CustomGameOrder = new List<string>();
+            SavedCustomGames = new List<CustomGameEntry>();
 
             // Sniper Defaults
             SniperSensorX = 0;
@@ -163,6 +194,10 @@ namespace ZenithOptimizer.Models
                         {
                             loaded.CustomGameOrder = new List<string>();
                         }
+                        if (loaded.SavedCustomGames == null)
+                        {
+                            loaded.SavedCustomGames = new List<CustomGameEntry>();
+                        }
                         if (string.IsNullOrEmpty(loaded.GameViewMode))
                         {
                             loaded.GameViewMode = "Cards";
@@ -219,6 +254,89 @@ namespace ZenithOptimizer.Models
             return new OptimizationSettings();
         }
 
+        public int LoadCustomProfilesInto(List<GameProfile> profiles)
+        {
+            if (profiles == null || SavedCustomGames == null || SavedCustomGames.Count == 0) return 0;
+            int addedCount = 0;
+            foreach (var entry in SavedCustomGames)
+            {
+                if (entry == null || string.IsNullOrWhiteSpace(entry.Name) || string.IsNullOrWhiteSpace(entry.ProcessName))
+                    continue;
+
+                string cleanProc = entry.ProcessName.Replace(".exe", "").Trim();
+                bool exists = profiles.Exists(p => p != null &&
+                    (string.Equals(p.Id, entry.Id, StringComparison.OrdinalIgnoreCase) ||
+                     (p.IsCustom && string.Equals(p.PrimaryProcessName, cleanProc, StringComparison.OrdinalIgnoreCase))));
+                if (exists) continue;
+
+                profiles.Add(entry.ToGameProfile());
+                addedCount++;
+            }
+            return addedCount;
+        }
+
+        public GameProfile AddOrUpdateCustomProfile(List<GameProfile> profiles, string name, string processName, string category, string executablePath)
+        {
+            string cleanName = name.Trim();
+            string cleanProc = processName.Replace(".exe", "").Trim();
+            string cleanCat = string.IsNullOrWhiteSpace(category) ? "Custom Game" : category.Trim();
+
+            GameProfile profile = profiles.Find(p => p != null && p.IsCustom &&
+                string.Equals(p.PrimaryProcessName, cleanProc, StringComparison.OrdinalIgnoreCase));
+
+            if (profile != null)
+            {
+                profile.Name = cleanName;
+                profile.Category = cleanCat;
+                if (!string.IsNullOrEmpty(executablePath)) profile.DetectedExecutablePath = executablePath;
+                profile.IsInstalled = true;
+            }
+            else
+            {
+                profile = new CustomGameEntry
+                {
+                    Id = "custom_" + Guid.NewGuid().ToString("N").Substring(0, 8),
+                    Name = cleanName,
+                    Category = cleanCat,
+                    ProcessName = cleanProc,
+                    ExecutablePath = executablePath
+                }.ToGameProfile();
+                profile.IsInstalled = true;
+                profiles.Add(profile);
+            }
+
+            UpsertCustomGame(profile, cleanProc);
+            return profile;
+        }
+
+        public void UpsertCustomGame(GameProfile profile, string cleanProc)
+        {
+            if (profile == null) return;
+            if (SavedCustomGames == null) SavedCustomGames = new List<CustomGameEntry>();
+            SavedCustomGames.RemoveAll(c => c == null ||
+                string.Equals(c.Id, profile.Id, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c.ProcessName, cleanProc, StringComparison.OrdinalIgnoreCase));
+            SavedCustomGames.Add(new CustomGameEntry
+            {
+                Id = profile.Id,
+                Name = profile.Name,
+                Category = profile.Category,
+                ProcessName = cleanProc,
+                ExecutablePath = profile.DetectedExecutablePath
+            });
+        }
+
+        public void RemoveCustomGameReferences(string profileId)
+        {
+            if (string.IsNullOrEmpty(profileId)) return;
+            if (SavedCustomGames != null)
+                SavedCustomGames.RemoveAll(c => c == null || string.Equals(c.Id, profileId, StringComparison.OrdinalIgnoreCase));
+            if (FavoriteGameIds != null)
+                FavoriteGameIds.RemoveAll(id => string.Equals(id, profileId, StringComparison.OrdinalIgnoreCase));
+            if (CustomGameOrder != null)
+                CustomGameOrder.RemoveAll(id => string.Equals(id, profileId, StringComparison.OrdinalIgnoreCase));
+        }
+
         private static readonly object _saveLock = new object();
 
         public bool Save()
@@ -237,28 +355,40 @@ namespace ZenithOptimizer.Models
                     var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
                     string json = serializer.Serialize(this);
                     string tempFile = file + ".tmp";
-                    File.WriteAllText(tempFile, json);
-
-                    if (File.Exists(file))
+                    try
                     {
-                        try
+                        File.WriteAllText(tempFile, json);
+
+                        if (File.Exists(file))
                         {
-                            File.Replace(tempFile, file, null);
+                            try
+                            {
+                                File.Replace(tempFile, file, null);
+                            }
+                            catch (Exception exRep)
+                            {
+                                System.Diagnostics.Debug.WriteLine(exRep.Message);
+                                File.Delete(file);
+                                File.Move(tempFile, file);
+                            }
                         }
-                        catch
+                        else
                         {
-                            File.Delete(file);
                             File.Move(tempFile, file);
                         }
+                        return true;
                     }
-                    else
+                    finally
                     {
-                        File.Move(tempFile, file);
+                        if (File.Exists(tempFile) && File.Exists(file))
+                        {
+                            try { File.Delete(tempFile); } catch (Exception exTmp) { System.Diagnostics.Debug.WriteLine(exTmp.Message); }
+                        }
                     }
-                    return true;
                 }
-                catch
+                catch (Exception exSave)
                 {
+                    System.Diagnostics.Debug.WriteLine(exSave.Message);
                     return false;
                 }
             }

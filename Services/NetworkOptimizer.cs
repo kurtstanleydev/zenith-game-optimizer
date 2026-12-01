@@ -10,6 +10,7 @@ namespace ZenithOptimizer.Services
     {
         private const string SystemProfileKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
         private const string TcpInterfacesKey = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
+        private static readonly bool _isAdmin = ComputeIsAdministrator();
 
         public string TestPing(out long roundtripMs)
         {
@@ -93,16 +94,49 @@ namespace ZenithOptimizer.Services
 
         public bool IsAdministrator()
         {
+            return _isAdmin;
+        }
+
+        private static bool ComputeIsAdministrator()
+        {
             try
             {
-                WindowsIdentity identity = WindowsIdentity.GetCurrent();
-                WindowsPrincipal principal = new WindowsPrincipal(identity);
-                return principal.IsInRole(WindowsBuiltInRole.Administrator);
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    WindowsPrincipal principal = new WindowsPrincipal(identity);
+                    return principal.IsInRole(WindowsBuiltInRole.Administrator);
+                }
             }
-            catch
+            catch (Exception exDiag)
             {
+                System.Diagnostics.Debug.WriteLine(exDiag.Message);
                 return false;
             }
+        }
+
+        private static bool HasConfiguredIp(RegistryKey adapter)
+        {
+            object ip = adapter.GetValue("IPAddress");
+            if (ip is string[])
+            {
+                foreach (string s in (string[])ip)
+                {
+                    if (!string.IsNullOrWhiteSpace(s) && s != "0.0.0.0") return true;
+                }
+            }
+            else if (ip is string)
+            {
+                string s = ((string)ip).Trim();
+                if (!string.IsNullOrEmpty(s) && s != "0.0.0.0") return true;
+            }
+
+            object dhcpIp = adapter.GetValue("DhcpIPAddress");
+            if (dhcpIp is string)
+            {
+                string s = ((string)dhcpIp).Trim();
+                if (!string.IsNullOrEmpty(s) && s != "0.0.0.0") return true;
+            }
+            return false;
         }
 
         public bool IsOptimized()
@@ -155,17 +189,11 @@ namespace ZenithOptimizer.Services
                         {
                             using (RegistryKey adapter = interfaces.OpenSubKey(sub, true))
                             {
-                                if (adapter != null)
+                                if (adapter != null && HasConfiguredIp(adapter))
                                 {
-                                    // Only apply to adapters with an IP address configured
-                                    object ip = adapter.GetValue("IPAddress");
-                                    object dhcpIp = adapter.GetValue("DhcpIPAddress");
-                                    if (ip != null || dhcpIp != null)
-                                    {
-                                        adapter.SetValue("TcpAckFrequency", 1, RegistryValueKind.DWord);
-                                        adapter.SetValue("TCPNoDelay", 1, RegistryValueKind.DWord);
-                                        adapter.SetValue("TcpDelAckTicks", 0, RegistryValueKind.DWord);
-                                    }
+                                    adapter.SetValue("TcpAckFrequency", 1, RegistryValueKind.DWord);
+                                    adapter.SetValue("TCPNoDelay", 1, RegistryValueKind.DWord);
+                                    adapter.SetValue("TcpDelAckTicks", 0, RegistryValueKind.DWord);
                                 }
                             }
                         }

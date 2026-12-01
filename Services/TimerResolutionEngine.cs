@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace ZenithOptimizer.Services
@@ -17,11 +18,44 @@ namespace ZenithOptimizer.Services
         [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
         private static extern uint TimeEndPeriod(uint uMilliseconds);
 
-        private bool _isHighResolutionActive = false;
+        private const uint TIMERR_NOERROR = 0;
+
+        private static readonly object _timerLock = new object();
+        private static bool _staticWinmmActive = false;
+        private static bool _staticNtActive = false;
+        private static uint _staticRequestedRes = 5000;
+
+        private bool _winmmActive = false;
+        private bool _ntActive = false;
+        private uint _requestedRes = 5000;
+        private bool _disposed = false;
 
         public bool IsHighResolutionActive
         {
-            get { return _isHighResolutionActive; }
+            get
+            {
+                lock (_timerLock)
+                {
+                    return _winmmActive || _ntActive || _staticWinmmActive || _staticNtActive;
+                }
+            }
+        }
+
+        private static uint ComputeDesiredNtResolution()
+        {
+            try
+            {
+                uint minRes, maxRes, currRes;
+                if (NtQueryTimerResolution(out minRes, out maxRes, out currRes) == 0 && maxRes > 0)
+                {
+                    return Math.Max(5000u, Math.Min(maxRes, 10000u));
+                }
+            }
+            catch (Exception exDiag)
+            {
+                Debug.WriteLine("[TimerResolution] Query desired res failed: " + exDiag.Message);
+            }
+            return 5000u;
         }
 
         public double GetCurrentResolutionMs()
@@ -35,65 +69,218 @@ namespace ZenithOptimizer.Services
                     return Math.Round(currRes / 10000.0, 3);
                 }
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-            return _isHighResolutionActive ? 0.500 : 15.625;
+            catch (Exception exDiag)
+            {
+                Debug.WriteLine("[TimerResolution] NtQueryTimerResolution failed: " + exDiag.Message);
+            }
+            return IsHighResolutionActive ? 0.500 : 15.625;
         }
 
         public bool EnableHighResolution()
         {
-            try
+            lock (_timerLock)
             {
-                if (_isHighResolutionActive) return true;
+                if (_disposed) return false;
+                if (_ntActive || _winmmActive) return true;
 
-                // Request 1ms via winmm
-                TimeBeginPeriod(1);
+                bool acquiredWinmm = false;
+                bool acquiredNt = false;
+                uint desiredRes = ComputeDesiredNtResolution();
 
-                // Request 0.5ms (5000 in 100ns units) via NtSetTimerResolution
-                uint currentRes;
-                int status = NtSetTimerResolution(5000, true, out currentRes);
-                _isHighResolutionActive = (status == 0 || currentRes <= 10000);
-                return _isHighResolutionActive;
-            }
-            catch (Exception)
-            {
-                return false;
+                try
+                {
+                    if (TimeBeginPeriod(1) == TIMERR_NOERROR)
+                    {
+                        acquiredWinmm = true;
+                    }
+
+                    uint currentRes;
+                    int status = NtSetTimerResolution(desiredRes, true, out currentRes);
+                    if (status == 0)
+                    {
+                        acquiredNt = true;
+                    }
+
+                    if (acquiredNt || (acquiredWinmm && currentRes <= 10000))
+                    {
+                        _winmmActive = acquiredWinmm;
+                        _ntActive = acquiredNt;
+                        _requestedRes = desiredRes;
+                        return true;
+                    }
+
+                    // Roll back balanced winmm period if high-resolution acquisition failed
+                    if (acquiredWinmm)
+                    {
+                        TimeEndPeriod(1);
+                    }
+                    return false;
+                }
+                catch (Exception exDiag)
+                {
+                    Debug.WriteLine("[TimerResolution] EnableHighResolution error: " + exDiag.Message);
+                    if (acquiredNt)
+                    {
+                        try { uint dummy; NtSetTimerResolution(desiredRes, false, out dummy); }
+                        catch (Exception exRb) { Debug.WriteLine("[TimerResolution] Rollback NtSet error: " + exRb.Message); }
+                    }
+                    if (acquiredWinmm)
+                    {
+                        try { TimeEndPeriod(1); }
+                        catch (Exception exRb) { Debug.WriteLine("[TimerResolution] Rollback TimeEnd error: " + exRb.Message); }
+                    }
+                    return false;
+                }
             }
         }
 
         public bool RestoreResolution()
         {
-            try
+            lock (_timerLock)
             {
-                if (!_isHighResolutionActive) return true;
+                bool ok = true;
 
-                TimeEndPeriod(1);
-                uint currentRes;
-                NtSetTimerResolution(5000, false, out currentRes);
-                _isHighResolutionActive = false;
-                return true;
-            }
-            catch (Exception)
-            {
-                return false;
+                if (_ntActive)
+                {
+                    try
+                    {
+                        uint currentRes;
+                        NtSetTimerResolution(_requestedRes, false, out currentRes);
+                    }
+                    catch (Exception exDiag)
+                    {
+                        Debug.WriteLine("[TimerResolution] Restore NtSet error: " + exDiag.Message);
+                        ok = false;
+                    }
+                    finally
+                    {
+                        _ntActive = false;
+                    }
+                }
+
+                if (_winmmActive)
+                {
+                    try
+                    {
+                        TimeEndPeriod(1);
+                    }
+                    catch (Exception exDiag)
+                    {
+                        Debug.WriteLine("[TimerResolution] Restore TimeEnd error: " + exDiag.Message);
+                        ok = false;
+                    }
+                    finally
+                    {
+                        _winmmActive = false;
+                    }
+                }
+
+                if (_staticNtActive)
+                {
+                    try
+                    {
+                        uint currentRes2;
+                        NtSetTimerResolution(_staticRequestedRes, false, out currentRes2);
+                    }
+                    catch (Exception exDiag)
+                    {
+                        Debug.WriteLine("[TimerResolution] Restore static NtSet error: " + exDiag.Message);
+                        ok = false;
+                    }
+                    finally
+                    {
+                        _staticNtActive = false;
+                    }
+                }
+
+                if (_staticWinmmActive)
+                {
+                    try
+                    {
+                        TimeEndPeriod(1);
+                    }
+                    catch (Exception exDiag)
+                    {
+                        Debug.WriteLine("[TimerResolution] Restore static TimeEnd error: " + exDiag.Message);
+                        ok = false;
+                    }
+                    finally
+                    {
+                        _staticWinmmActive = false;
+                    }
+                }
+
+                return ok;
             }
         }
 
         public static bool EnforceMaxResolution()
         {
-            try
+            lock (_timerLock)
             {
-                TimeBeginPeriod(1);
-                uint currentRes;
-                int status = NtSetTimerResolution(5000, true, out currentRes);
-                return status == 0 || currentRes <= 10000;
-            }
-            catch
-            {
-                return false;
+                if (_staticNtActive || _staticWinmmActive) return true;
+
+                bool acquiredWinmm = false;
+                bool acquiredNt = false;
+                uint desiredRes = ComputeDesiredNtResolution();
+
+                try
+                {
+                    if (TimeBeginPeriod(1) == TIMERR_NOERROR)
+                    {
+                        acquiredWinmm = true;
+                    }
+
+                    uint currentRes;
+                    int status = NtSetTimerResolution(desiredRes, true, out currentRes);
+                    if (status == 0)
+                    {
+                        acquiredNt = true;
+                    }
+
+                    if (acquiredNt || (acquiredWinmm && currentRes <= 10000))
+                    {
+                        _staticWinmmActive = acquiredWinmm;
+                        _staticNtActive = acquiredNt;
+                        _staticRequestedRes = desiredRes;
+                        return true;
+                    }
+
+                    if (acquiredWinmm)
+                    {
+                        TimeEndPeriod(1);
+                    }
+                    return false;
+                }
+                catch (Exception exDiag)
+                {
+                    Debug.WriteLine("[TimerResolution] EnforceMaxResolution error: " + exDiag.Message);
+                    if (acquiredNt)
+                    {
+                        try { uint dummy; NtSetTimerResolution(desiredRes, false, out dummy); }
+                        catch (Exception exRb) { Debug.WriteLine("[TimerResolution] Static rollback NtSet error: " + exRb.Message); }
+                    }
+                    if (acquiredWinmm)
+                    {
+                        try { TimeEndPeriod(1); }
+                        catch (Exception exRb) { Debug.WriteLine("[TimerResolution] Static rollback TimeEnd error: " + exRb.Message); }
+                    }
+                    return false;
+                }
             }
         }
 
         public void Dispose()
+        {
+            lock (_timerLock)
+            {
+                _disposed = true;
+            }
+            RestoreResolution();
+            GC.SuppressFinalize(this);
+        }
+
+        ~TimerResolutionEngine()
         {
             RestoreResolution();
         }

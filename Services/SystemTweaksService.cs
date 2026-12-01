@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Security.Principal;
 using Microsoft.Win32;
 
 namespace ZenithOptimizer.Services
@@ -11,6 +13,13 @@ namespace ZenithOptimizer.Services
         private const string MmcssGamesKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
         private const string GameBarKey = @"Software\Microsoft\GameBar";
         private const string CpuRegistryKey = @"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+
+        private static readonly bool _isAdmin = ComputeIsAdministrator();
+        private readonly object _mmcssLock = new object();
+        private bool _hasMmcssSnapshot = false;
+        private bool _mmcssApplied = false;
+        private object _origGpuPriority, _origPriority, _origSchedulingCategory, _origSfioPriority;
+        private RegistryValueKind _origGpuPriorityKind, _origPriorityKind, _origSchedulingCategoryKind, _origSfioPriorityKind;
 
         private string _cachedCpuName = null;
         private string _cachedGpuName = null;
@@ -50,28 +59,58 @@ namespace ZenithOptimizer.Services
             return _cachedCpuName;
         }
 
+        private static bool IsAdministrator()
+        {
+            return _isAdmin;
+        }
+
+        private static bool ComputeIsAdministrator()
+        {
+            try
+            {
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                {
+                    return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); return false; }
+        }
+
         public string GetGpuName()
         {
             if (_cachedGpuName != null) return _cachedGpuName;
 
+            string firstGpu = null;
+            string dedicatedGpu = null;
             try
             {
-                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000"))
+                string[] slots = new[] { "0000", "0001", "0002", "0003" };
+                foreach (string slot in slots)
                 {
-                    if (key != null)
+                    using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\" + slot))
                     {
+                        if (key == null) continue;
                         object desc = key.GetValue("DriverDesc");
-                        if (desc != null && !string.IsNullOrEmpty(desc.ToString()))
+                        if (desc == null) continue;
+                        string name = desc.ToString().Trim();
+                        if (string.IsNullOrEmpty(name)) continue;
+
+                        if (firstGpu == null) firstGpu = name;
+                        if (name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("GeForce", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("Arc", StringComparison.OrdinalIgnoreCase) >= 0)
                         {
-                            _cachedGpuName = desc.ToString().Trim();
-                            return _cachedGpuName;
+                            dedicatedGpu = name;
+                            break;
                         }
                     }
                 }
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
 
-            _cachedGpuName = "Intel(R) Graphics";
+            _cachedGpuName = dedicatedGpu ?? firstGpu ?? "Graphics Adapter";
             return _cachedGpuName;
         }
 
@@ -81,18 +120,28 @@ namespace ZenithOptimizer.Services
 
             try
             {
+                bool storeDisabled = false;
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(GameConfigStoreKey))
                 {
                     if (key != null)
                     {
                         object val = key.GetValue("GameDVR_Enabled");
-                        if (val is int && (int)val == 0)
-                        {
-                            _cachedGameDvrDisabled = true;
-                            return true;
-                        }
+                        storeDisabled = (val is int && (int)val == 0);
                     }
                 }
+
+                bool appCaptureDisabled = true;
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(GameDvrKey))
+                {
+                    if (key != null)
+                    {
+                        object val = key.GetValue("AppCaptureEnabled");
+                        if (val is int) appCaptureDisabled = ((int)val == 0);
+                    }
+                }
+
+                _cachedGameDvrDisabled = (storeDisabled && appCaptureDisabled);
+                return _cachedGameDvrDisabled.Value;
             }
             catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
             _cachedGameDvrDisabled = false;
@@ -104,31 +153,43 @@ namespace ZenithOptimizer.Services
             try
             {
                 int targetVal = disable ? 0 : 1;
+                bool wroteStore = false;
+                bool wroteDvr = false;
 
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(GameConfigStoreKey, true))
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(GameConfigStoreKey))
                 {
                     if (key != null)
                     {
                         key.SetValue("GameDVR_Enabled", targetVal, RegistryValueKind.DWord);
+                        wroteStore = true;
                     }
                 }
 
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(GameDvrKey, true))
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(GameDvrKey))
                 {
                     if (key != null)
                     {
                         key.SetValue("AppCaptureEnabled", targetVal, RegistryValueKind.DWord);
+                        wroteDvr = true;
                     }
                 }
 
+                if (!wroteStore || !wroteDvr)
+                {
+                    _cachedGameDvrDisabled = null;
+                    message = "Failed to write Windows GameDVR registry keys.";
+                    return false;
+                }
+
                 _cachedGameDvrDisabled = disable;
-                message = disable 
+                message = disable
                     ? "Windows GameDVR background recording disabled (saves GPU encoder cycles)."
                     : "Windows GameDVR restored to standard defaults.";
                 return true;
             }
             catch (Exception ex)
             {
+                _cachedGameDvrDisabled = null;
                 message = "Failed to update GameDVR settings: " + ex.Message;
                 return false;
             }
@@ -145,24 +206,24 @@ namespace ZenithOptimizer.Services
                     if (key != null)
                     {
                         object val = key.GetValue("AutoGameModeEnabled");
-                        if (val is int && (int)val == 1)
+                        if (val is int)
                         {
-                            _cachedGameModeEnabled = true;
-                            return true;
+                            _cachedGameModeEnabled = ((int)val == 1);
+                            return _cachedGameModeEnabled.Value;
                         }
                     }
                 }
             }
             catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
             _cachedGameModeEnabled = true;
-            return true; // Windows default is enabled
+            return true; // Windows default when key is absent is enabled
         }
 
         public bool SetWindowsGameMode(bool enable, out string message)
         {
             try
             {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(GameBarKey, true))
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(GameBarKey))
                 {
                     if (key != null)
                     {
@@ -202,40 +263,90 @@ namespace ZenithOptimizer.Services
             return false;
         }
 
+        private static void SnapshotMmcssValue(RegistryKey key, string name, out object value, out RegistryValueKind kind)
+        {
+            value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            kind = (value != null) ? key.GetValueKind(name) : RegistryValueKind.Unknown;
+        }
+
+        private static void RestoreMmcssValue(RegistryKey key, string name, object value, RegistryValueKind kind)
+        {
+            if (value != null) key.SetValue(name, value, kind);
+            else key.DeleteValue(name, false);
+        }
+
         public bool SetMmcssGamingPriority(bool enable, out string message)
         {
-            try
+            if (!IsAdministrator())
             {
-                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(MmcssGamesKey, true))
-                {
-                    if (key != null)
-                    {
-                        if (enable)
-                        {
-                            key.SetValue("GPU Priority", 8, RegistryValueKind.DWord);
-                            key.SetValue("Priority", 6, RegistryValueKind.DWord);
-                            key.SetValue("Scheduling Category", "High", RegistryValueKind.String);
-                            key.SetValue("SFIO Priority", "High", RegistryValueKind.String);
-                            message = "DirectX & GPU queue priority elevated to High (MMCSS Gaming).";
-                        }
-                        else
-                        {
-                            key.SetValue("GPU Priority", 8, RegistryValueKind.DWord);
-                            key.SetValue("Priority", 2, RegistryValueKind.DWord);
-                            key.SetValue("Scheduling Category", "Medium", RegistryValueKind.String);
-                            key.SetValue("SFIO Priority", "Normal", RegistryValueKind.String);
-                            message = "MMCSS Gaming priority restored to standard defaults.";
-                        }
-                        return true;
-                    }
-                }
+                Debug.WriteLine("[SystemTweaks] SetMmcssGamingPriority(" + enable + ") skipped: process is not elevated.");
                 message = "Administrator privileges required to update system multimedia profile.";
                 return false;
             }
-            catch (Exception ex)
+
+            lock (_mmcssLock)
             {
-                message = "Failed to update GPU scheduling priority: " + ex.Message;
-                return false;
+                if (enable && _mmcssApplied)
+                {
+                    message = "DirectX & GPU queue priority elevated to High (MMCSS Gaming).";
+                    return true;
+                }
+
+                try
+                {
+                    using (RegistryKey key = Registry.LocalMachine.OpenSubKey(MmcssGamesKey, true))
+                    {
+                        if (key != null)
+                        {
+                            if (enable)
+                            {
+                                if (!_hasMmcssSnapshot)
+                                {
+                                    SnapshotMmcssValue(key, "GPU Priority", out _origGpuPriority, out _origGpuPriorityKind);
+                                    SnapshotMmcssValue(key, "Priority", out _origPriority, out _origPriorityKind);
+                                    SnapshotMmcssValue(key, "Scheduling Category", out _origSchedulingCategory, out _origSchedulingCategoryKind);
+                                    SnapshotMmcssValue(key, "SFIO Priority", out _origSfioPriority, out _origSfioPriorityKind);
+                                    _hasMmcssSnapshot = true;
+                                }
+                                key.SetValue("GPU Priority", 8, RegistryValueKind.DWord);
+                                key.SetValue("Priority", 6, RegistryValueKind.DWord);
+                                key.SetValue("Scheduling Category", "High", RegistryValueKind.String);
+                                key.SetValue("SFIO Priority", "High", RegistryValueKind.String);
+                                _mmcssApplied = true;
+                                message = "DirectX & GPU queue priority elevated to High (MMCSS Gaming).";
+                            }
+                            else
+                            {
+                                if (_hasMmcssSnapshot)
+                                {
+                                    RestoreMmcssValue(key, "GPU Priority", _origGpuPriority, _origGpuPriorityKind);
+                                    RestoreMmcssValue(key, "Priority", _origPriority, _origPriorityKind);
+                                    RestoreMmcssValue(key, "Scheduling Category", _origSchedulingCategory, _origSchedulingCategoryKind);
+                                    RestoreMmcssValue(key, "SFIO Priority", _origSfioPriority, _origSfioPriorityKind);
+                                    _hasMmcssSnapshot = false;
+                                }
+                                else
+                                {
+                                    key.SetValue("GPU Priority", 8, RegistryValueKind.DWord);
+                                    key.SetValue("Priority", 2, RegistryValueKind.DWord);
+                                    key.SetValue("Scheduling Category", "Medium", RegistryValueKind.String);
+                                    key.SetValue("SFIO Priority", "Normal", RegistryValueKind.String);
+                                }
+                                _mmcssApplied = false;
+                                message = "MMCSS Gaming priority restored to standard defaults.";
+                            }
+                            return true;
+                        }
+                    }
+                    message = "Administrator privileges required to update system multimedia profile.";
+                    return false;
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine("[SystemTweaks] SetMmcssGamingPriority error: " + ex.Message);
+                    message = "Failed to update GPU scheduling priority: " + ex.Message;
+                    return false;
+                }
             }
         }
 
@@ -245,28 +356,26 @@ namespace ZenithOptimizer.Services
             {
                 // audiodg.exe is the Windows Audio Device Graph.
                 // In teamfights with multiple sound effects, audio buffer underruns cause frame stutters.
-                Process[] audioProcs = Process.GetProcessesByName("audiodg");
-                if (audioProcs != null)
+                MemoryPurgeService.EnumerateProcesses((pid, procName) =>
                 {
-                    foreach (Process p in audioProcs)
+                    if (!string.Equals(procName, "audiodg", StringComparison.OrdinalIgnoreCase)) return true;
+                    try
                     {
-                        try
+                        using (Process p = Process.GetProcessById((int)pid))
                         {
-                            p.PriorityBoostEnabled = true;
-                            if (p.PriorityClass == ProcessPriorityClass.Normal)
+                            if (!p.HasExited)
                             {
-                                p.PriorityClass = ProcessPriorityClass.AboveNormal;
+                                p.PriorityBoostEnabled = true;
+                                if (p.PriorityClass == ProcessPriorityClass.Normal)
+                                    p.PriorityClass = ProcessPriorityClass.AboveNormal;
                             }
                         }
-                        catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-                        finally
-                        {
-                            p.Dispose();
-                        }
                     }
-                }
+                    catch (Exception exDiag) { Debug.WriteLine("[SystemTweaks] StabilizeAudioEngine PID error: " + exDiag.Message); }
+                    return true;
+                });
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+            catch (Exception exDiag) { Debug.WriteLine("[SystemTweaks] StabilizeAudioEngine error: " + exDiag.Message); }
         }
 
         public string GetHagsStatus()
@@ -291,6 +400,65 @@ namespace ZenithOptimizer.Services
             catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
             _cachedHagsStatus = "Standard / Balanced";
             return _cachedHagsStatus;
+        }
+
+        public string GetPerformanceConflictSummary(bool isEmulator)
+        {
+            var warnings = new List<string>();
+            try
+            {
+                uint boostMode;
+                if (PowerPlanService.TryReadActiveAcSetting(PowerPlanService.PerfBoostModeGuid, out boostMode) && boostMode == 0)
+                    warnings.Add("CPU Turbo Boost disabled (PERFBOOSTMODE=0)");
+            }
+            catch (Exception exDiag) { Debug.WriteLine("[SystemTweaks] Boost check: " + exDiag.Message); }
+
+            try
+            {
+                bool memReductRunning = false;
+                MemoryPurgeService.EnumerateProcesses((pid, procName) =>
+                {
+                    if (string.Equals(procName, "memreduct", StringComparison.OrdinalIgnoreCase))
+                    {
+                        memReductRunning = true;
+                        return false;
+                    }
+                    return true;
+                });
+                if (memReductRunning)
+                    warnings.Add("memreduct.exe active (trims game Working Set / causes page-fault stutters)");
+            }
+            catch (Exception exDiag) { Debug.WriteLine("[SystemTweaks] Process conflict check: " + exDiag.Message); }
+
+            if (isEmulator && IsVbsOrHvciEnabled())
+                warnings.Add("VBS/HVCI active (forces Hyper-V NEM overhead on BlueStacks)");
+
+            return warnings.Count > 0 ? ("Host bottleneck detected: " + string.Join("; ", warnings) + ".") : null;
+        }
+
+        private static bool IsVbsOrHvciEnabled()
+        {
+            try
+            {
+                using (RegistryKey dg = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\DeviceGuard"))
+                {
+                    if (dg != null)
+                    {
+                        object vbs = dg.GetValue("EnableVirtualizationBasedSecurity");
+                        if (vbs is int && (int)vbs == 1) return true;
+                    }
+                }
+                using (RegistryKey hvci = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity"))
+                {
+                    if (hvci != null)
+                    {
+                        object en = hvci.GetValue("Enabled");
+                        if (en is int && (int)en == 1) return true;
+                    }
+                }
+            }
+            catch (Exception exDiag) { Debug.WriteLine("[SystemTweaks] VBS/HVCI check: " + exDiag.Message); }
+            return false;
         }
     }
 }

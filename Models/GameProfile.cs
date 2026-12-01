@@ -53,8 +53,7 @@ namespace ZenithOptimizer.Models
             bs.Name = "Mobile Legends (BlueStacks)";
             bs.Category = "Android Virtualization / MOBA";
             bs.ProcessNames.Add("HD-Player");
-            bs.ProcessNames.Add("BlueStacks");
-            bs.ProcessNames.Add("BstkSVC");
+            bs.ProcessNames.Add("BlueStacksAppPlayer");
             bs.Description = "0.500ms low-latency multimedia timer and balanced AboveNormal priority with PriorityBoost. Never restricts VM core affinity or evicts guest RAM.";
             bs.OptimizationBadge = "0.5ms Timer / VM Safe";
             bs.TargetPacing = "60 / 120 FPS Smooth";
@@ -78,6 +77,22 @@ namespace ZenithOptimizer.Models
             valo.EnableStandbyPurge = false;
             list.Add(valo);
 
+            // Bloodborne (bbport / PC)
+            var bb = new GameProfile();
+            bb.Id = "bloodborne";
+            bb.Name = "Bloodborne";
+            bb.Category = "Action RPG / Soulsborne";
+            bb.ProcessNames.Add("bb-probe");
+            bb.ProcessNames.Add("Bloodborne");
+            bb.ProcessNames.Add("Play Bloodborne");
+            bb.Description = "Vulkan draw-call latency optimization, 0.500ms kernel timer, and High I/O priority for tear-free 60 FPS pacing in Yharnam.";
+            bb.OptimizationBadge = "Vulkan / 0.5ms Timer";
+            bb.TargetPacing = "Smooth 60 FPS";
+            bb.EnablePCoreAffinity = false;
+            bb.EnableHighPriority = true;
+            bb.EnableStandbyPurge = false;
+            list.Add(bb);
+
             // Assassin's Creed Unity
             var acu = new GameProfile();
             acu.Id = "acu";
@@ -92,6 +107,36 @@ namespace ZenithOptimizer.Models
             acu.EnableHighPriority = true;
             acu.EnableStandbyPurge = false;
             list.Add(acu);
+
+            // Assassin's Creed IV: Black Flag
+            var ac4 = new GameProfile();
+            ac4.Id = "ac4bf";
+            ac4.Name = "Assassin's Creed IV: Black Flag";
+            ac4.Category = "Action-Adventure / Open World";
+            ac4.ProcessNames.Add("AC4BFSP");
+            ac4.ProcessNames.Add("AC4BFMP");
+            ac4.Description = "DirectX 11 rendering pipeline and low-latency thread dispatch for fluid naval combat and Caribbean island exploration.";
+            ac4.OptimizationBadge = "AnvilNext / 0.5ms Pacing";
+            ac4.TargetPacing = "Locked 60 FPS";
+            ac4.EnablePCoreAffinity = false;
+            ac4.EnableHighPriority = true;
+            ac4.EnableStandbyPurge = false;
+            list.Add(ac4);
+
+            // Magic Chess: Go Go (Moonton PC)
+            var mcgg = new GameProfile();
+            mcgg.Id = "magicchess";
+            mcgg.Name = "Magic Chess: Go Go";
+            mcgg.Category = "Strategy / Auto Battler";
+            mcgg.ProcessNames.Add("MagicChessGoGo");
+            mcgg.ProcessNames.Add("moontonmcgglauncher");
+            mcgg.Description = "Unity engine garbage collection latency mitigation and 0.500ms timer for fast-turn animations and synergy calculations.";
+            mcgg.OptimizationBadge = "Unity / 0.5ms Low-Jitter";
+            mcgg.TargetPacing = "Smooth 60/120 FPS";
+            mcgg.EnablePCoreAffinity = false;
+            mcgg.EnableHighPriority = true;
+            mcgg.EnableStandbyPurge = false;
+            list.Add(mcgg);
 
             // 3. League of Legends
             var lol = new GameProfile();

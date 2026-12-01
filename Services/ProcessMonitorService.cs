@@ -15,6 +15,8 @@ namespace ZenithOptimizer.Services
 
     public partial class ProcessMonitorService : IDisposable
     {
+        private const long IdleTrimThresholdBytes = 12L * 1024 * 1024; // 12 MB target working-set ceiling
+
         private readonly Timer _monitorTimer;
         private readonly List<GameProfile> _profiles;
         private readonly OptimizationSettings _settings;
@@ -31,8 +33,12 @@ namespace ZenithOptimizer.Services
         private GameProfile _activeProfile = null;
         private Process _activeProcess = null;
         private int _activeProcessId = 0;
-        private bool _isDisposed = false;
+        private int _isTickRunning = 0;
+        private DateTime _preArmedSinceUtc = DateTime.MinValue;
+        private string _preArmedOptimizedProfileId = null;
+        private int _isDisposed = 0;
         private int _idleTrimCounter = 0;
+        private bool _didStartupTrim = false;
 
         public event Action<GameProfile> GameStarted;
         public event Action<GameProfile> GameExited;
@@ -66,7 +72,9 @@ namespace ZenithOptimizer.Services
             _systemTweaks = new SystemTweaksService();
             _gameTuner = new GameSpecificTunerService(_blueStacksOptimizer, _timerEngine, _systemTweaks, _memoryService, _networkOptimizer);
 
-            // Initialize CPU times
+            LoadSavedCustomProfiles();
+
+            // Seed CPU delta baseline
             GetCpuUsageFast();
 
             // Run ultra-lightweight monitoring loop every 2500ms
@@ -75,136 +83,110 @@ namespace ZenithOptimizer.Services
 
         public void AddCustomProfile(string name, string processName, string category)
         {
-            var profile = new GameProfile();
-            profile.Id = "custom_" + Guid.NewGuid().ToString().Substring(0, 8);
-            profile.Name = name;
-            profile.Category = category;
-            profile.ProcessNames.Add(processName.Replace(".exe", "").Trim());
-            profile.Description = "Custom profile for " + name + ". Auto-allocates high priority and 0.500ms timer.";
-            profile.OptimizationBadge = "Custom Optimized";
-            profile.TargetPacing = "High Precision";
-            profile.IsCustom = true;
-            profile.IsInstalled = true;
-            _profiles.Add(profile);
-
-            if (LogMessage != null)
-            {
-                LogMessage("Added custom profile for: " + name);
-            }
+            AddAndPersistCustomProfile(name, processName, category);
         }
 
         private void OnMonitorTick(object state)
         {
-            if (_isDisposed) return;
+            if (Volatile.Read(ref _isDisposed) != 0 || Interlocked.CompareExchange(ref _isTickRunning, 1, 0) != 0)
+                return;
 
             try
             {
-                // 1. Check if currently active process has exited or if pre-armed game has started
-                if (_activeProfile != null)
+                GameProfile activeProfile;
+                Process activeProcess;
+                int activePid;
+                DateTime preArmedSince;
+
+                lock (_stateLock)
                 {
-                    if (_activeProcess != null)
+                    activeProfile = _activeProfile;
+                    activeProcess = _activeProcess;
+                    activePid = _activeProcessId;
+                    preArmedSince = _preArmedSinceUtc;
+                }
+
+                bool stateChanged = false;
+
+                // 1. Check active process exit or pre-armed game launch
+                if (activeProfile != null)
+                {
+                    if (activeProcess != null)
                     {
                         bool stillRunning = false;
-                        try
+                        try { stillRunning = !activeProcess.HasExited; }
+                        catch (System.ComponentModel.Win32Exception)
                         {
-                            if (!_activeProcess.HasExited)
+                            if (activePid > 0)
                             {
-                                stillRunning = true;
+                                try
+                                {
+                                    using (Process check = Process.GetProcessById(activePid))
+                                        stillRunning = (check != null);
+                                }
+                                catch (ArgumentException) { stillRunning = false; }
+                                catch (Exception exPid)
+                                {
+                                    Debug.WriteLine("[ProcessMonitor] PID liveness check error: " + exPid.Message);
+                                    stillRunning = true;
+                                }
                             }
                         }
-                        catch (Exception ex)
-                        {
-                            Debug.WriteLine("[ProcessMonitor] HasExited check error: " + ex.Message);
-                            stillRunning = false;
-                        }
+                        catch (Exception ex) { Debug.WriteLine("[ProcessMonitor] HasExited check error: " + ex.Message); }
 
-                        if (!stillRunning)
-                        {
-                            HandleGameExited(_activeProfile);
-                        }
+                        if (!stillRunning) { HandleGameExited(activeProfile); stateChanged = true; }
                     }
                     else
                     {
-                        // In Pre-Armed state waiting for game to launch:
-                        foreach (string targetName in _activeProfile.ProcessNames)
+                        if (preArmedSince != DateTime.MinValue && (DateTime.UtcNow - preArmedSince).TotalMinutes >= 5.0)
                         {
-                            try
+                            HandleGameExited(activeProfile);
+                            stateChanged = true;
+                        }
+                        else
+                        {
+                            Process launchedProc;
+                            if (TryFindRunningProcessForProfile(activeProfile, out launchedProc))
                             {
-                                Process[] procs = Process.GetProcessesByName(targetName);
-                                if (procs != null && procs.Length > 0)
-                                {
-                                    Process gameProc = procs[0];
-                                    for (int i = 1; i < procs.Length; i++)
-                                    {
-                                        try { procs[i].Dispose(); } catch (Exception ex) { Debug.WriteLine("[ProcessMonitor] Dispose proc: " + ex.Message); }
-                                    }
-
-                                    HandleGameStarted(_activeProfile, gameProc);
-                                    break;
-                                }
-                                else if (procs != null)
-                                {
-                                    for (int i = 0; i < procs.Length; i++)
-                                    {
-                                        try { procs[i].Dispose(); } catch (Exception ex) { Debug.WriteLine("[ProcessMonitor] Dispose proc: " + ex.Message); }
-                                    }
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                Debug.WriteLine("[ProcessMonitor] Pre-armed process scan error: " + ex.Message);
+                                HandleGameStarted(activeProfile, launchedProc);
+                                stateChanged = true;
                             }
                         }
                     }
                 }
-
-                // 2. If no game is currently active, scan targeted processes ONLY (no full process tree scan)
-                if (_activeProfile == null && _settings.AutoOptimizeOnGameLaunch)
+                else if (_settings.AutoOptimizeOnGameLaunch)
                 {
-                    foreach (GameProfile profile in _profiles)
+                    // 2. Single native Toolhelp32 snapshot scan (zero idle Process[] allocations)
+                    GameProfile matchedProfile;
+                    Process matchedProc;
+                    if (TryFindAnyRunningProfile(out matchedProfile, out matchedProc))
                     {
-                        foreach (string targetName in profile.ProcessNames)
-                        {
-                            try
-                            {
-                                Process[] procs = Process.GetProcessesByName(targetName);
-                                if (procs != null && procs.Length > 0)
-                                {
-                                    Process gameProc = procs[0];
-                                    // Dispose excess instances immediately to avoid handle leaks
-                                    for (int i = 1; i < procs.Length; i++)
-                                    {
-                                        try { procs[i].Dispose(); } catch (Exception ex) { Debug.WriteLine("[ProcessMonitor] Dispose proc: " + ex.Message); }
-                                    }
-
-                                    HandleGameStarted(profile, gameProc);
-                                    break;
-                                }
-                                else if (procs != null)
-                                {
-                                    for (int i = 0; i < procs.Length; i++)
-                                    {
-                                        try { procs[i].Dispose(); } catch (Exception ex) { Debug.WriteLine("[ProcessMonitor] Dispose proc: " + ex.Message); }
-                                    }
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                Debug.WriteLine("[ProcessMonitor] Auto-optimize scan error: " + ex.Message);
-                            }
-                        }
-                        if (_activeProfile != null) break;
+                        HandleGameStarted(matchedProfile, matchedProc);
+                        stateChanged = true;
                     }
                 }
 
-                // 3. Periodic idle memory trim (every 15s when no game is active to maintain sub-25MB working set)
-                if (_activeProfile == null)
+                // 3. Adaptive idle working-set trim (only triggers when working set > 12 MB or once after startup)
+                bool isIdle = (activeProfile == null);
+                if (stateChanged)
+                {
+                    lock (_stateLock) { isIdle = (_activeProfile == null); }
+                }
+
+                if (isIdle)
                 {
                     _idleTrimCounter++;
-                    if (_idleTrimCounter >= 15)
+                    bool needInitialTrim = !_didStartupTrim && _idleTrimCounter >= 2;
+                    bool periodicCheck = _idleTrimCounter >= 12;
+
+                    if (needInitialTrim || periodicCheck)
                     {
                         _idleTrimCounter = 0;
-                        _memoryService.TrimSelfMemory();
+                        if (needInitialTrim || MemoryPurgeService.GetCurrentProcessWorkingSetBytes() > IdleTrimThresholdBytes)
+                        {
+                            _didStartupTrim = true;
+                            _memoryService.TrimSelfMemory();
+                        }
                     }
                 }
                 else
@@ -212,26 +194,52 @@ namespace ZenithOptimizer.Services
                     _idleTrimCounter = 0;
                 }
 
-                // 4. Collect Telemetry with zero CPU overhead
+                // 4. Collect EMA-smoothed telemetry with minimal allocations
                 CollectTelemetry();
             }
             catch (Exception ex)
             {
                 Debug.WriteLine("[ProcessMonitor] OnMonitorTick error: " + ex.Message);
             }
+            finally
+            {
+                Interlocked.Exchange(ref _isTickRunning, 0);
+            }
         }
 
         public void Dispose()
         {
-            _isDisposed = true;
-            try { _monitorTimer.Dispose(); } catch (Exception ex) { Debug.WriteLine("[ProcessMonitor] Monitor timer dispose error: " + ex.Message); }
-            try { _timerEngine.Dispose(); } catch (Exception ex) { Debug.WriteLine("[ProcessMonitor] Timer engine dispose error: " + ex.Message); }
-            if (_activeProcess != null)
+            if (Interlocked.Exchange(ref _isDisposed, 1) != 0) return;
+
+            try
             {
-                try { _activeProcess.Dispose(); } catch (Exception ex) { Debug.WriteLine("[ProcessMonitor] Active process dispose error: " + ex.Message); }
-                _activeProcess = null;
+                using (var timerDone = new ManualResetEvent(false))
+                {
+                    if (_monitorTimer.Dispose(timerDone)) timerDone.WaitOne(500);
+                }
             }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[ProcessMonitor] Monitor timer dispose error: " + ex.Message);
+                try { _monitorTimer.Dispose(); }
+                catch (Exception ex2) { Debug.WriteLine("[ProcessMonitor] Monitor timer fallback dispose error: " + ex2.Message); }
+            }
+
+            // Restore active game's original priority/affinity BEFORE RestoreAllDefaults disposes the Process handle
+            Process activeProcToRestore;
+            lock (_stateLock) { activeProcToRestore = _activeProcess; }
+            if (activeProcToRestore != null)
+            {
+                try { _priorityEngine.RestoreGameProcess(activeProcToRestore); }
+                catch (Exception ex) { Debug.WriteLine("[ProcessMonitor] Restore active process error: " + ex.Message); }
+            }
+
             RestoreAllDefaults();
+
+            if (_settings != null && _settings.EnableAudioStabilization) _priorityEngine.RestoreAudioEnginePriority();
+
+            try { _timerEngine.Dispose(); }
+            catch (Exception ex) { Debug.WriteLine("[ProcessMonitor] Timer engine dispose error: " + ex.Message); }
         }
     }
 }
