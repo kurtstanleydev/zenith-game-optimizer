@@ -1,6 +1,5 @@
 ﻿using System;
 using System.IO;
-using Microsoft.Win32;
 
 namespace ZenithOptimizer.Services.Launcher
 {
@@ -34,20 +33,14 @@ namespace ZenithOptimizer.Services.Launcher
 
             try
             {
-                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\BlueStacks_nxt"))
+                string installDir = BlueStacksOptimizer.ResolveInstallDirectory();
+                if (!string.IsNullOrEmpty(installDir))
                 {
-                    if (key != null)
+                    string exe = Path.Combine(installDir, "HD-Player.exe");
+                    if (File.Exists(exe))
                     {
-                        object dirVal = key.GetValue("InstallDir");
-                        if (dirVal != null)
-                        {
-                            string exe = Path.Combine(dirVal.ToString(), "HD-Player.exe");
-                            if (File.Exists(exe))
-                            {
-                                detectedPath = exe;
-                                return true;
-                            }
-                        }
+                        detectedPath = exe;
+                        return true;
                     }
                 }
             }

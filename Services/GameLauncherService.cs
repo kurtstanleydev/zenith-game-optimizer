@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Media;
 using ZenithOptimizer.Models;
 using ZenithOptimizer.Services.Launcher;
@@ -11,6 +12,17 @@ namespace ZenithOptimizer.Services
 {
     public static class GameLauncherService
     {
+        private class CachedScanEntry
+        {
+            public bool IsInstalled;
+            public string DetectedPath;
+            public DateTime ScannedUtc;
+        }
+
+        private const double ScanCacheTtlSeconds = 30.0;
+        private static readonly object _scanCacheLock = new object();
+        private static readonly Dictionary<string, CachedScanEntry> _scanCache = new Dictionary<string, CachedScanEntry>(StringComparer.OrdinalIgnoreCase);
+
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr hWnd);
 
@@ -18,6 +30,16 @@ namespace ZenithOptimizer.Services
         private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
         private const int SW_RESTORE = 9;
+
+        public static void InvalidateScanCache()
+        {
+            lock (_scanCacheLock)
+            {
+                _scanCache.Clear();
+            }
+            StandaloneGameDetector.InvalidateCache();
+            SteamGameDetector.InvalidateCache();
+        }
 
         public static bool BringWindowToForeground(Process process)
         {
@@ -31,7 +53,7 @@ namespace ZenithOptimizer.Services
                     return SetForegroundWindow(handle);
                 }
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
             return false;
         }
 
@@ -42,27 +64,36 @@ namespace ZenithOptimizer.Services
 
             foreach (string procName in profile.ProcessNames)
             {
+                if (string.IsNullOrWhiteSpace(procName)) continue;
                 try
                 {
                     Process[] procs = Process.GetProcessesByName(procName);
                     if (procs != null && procs.Length > 0)
                     {
-                        activeProcess = procs[0];
-                        for (int i = 1; i < procs.Length; i++)
+                        int chosenIndex = 0;
+                        for (int i = 0; i < procs.Length; i++)
                         {
-                            try { procs[i].Dispose(); } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                            try
+                            {
+                                if (procs[i].MainWindowHandle != IntPtr.Zero)
+                                {
+                                    chosenIndex = i;
+                                    break;
+                                }
+                            }
+                            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+                        }
+
+                        activeProcess = procs[chosenIndex];
+                        for (int i = 0; i < procs.Length; i++)
+                        {
+                            if (i == chosenIndex) continue;
+                            try { procs[i].Dispose(); } catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
                         }
                         return true;
                     }
-                    else if (procs != null)
-                    {
-                        for (int i = 0; i < procs.Length; i++)
-                        {
-                            try { procs[i].Dispose(); } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-                        }
-                    }
                 }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
             }
             return false;
         }
@@ -94,31 +125,115 @@ namespace ZenithOptimizer.Services
 
         public static void ScanAllLocalInstalledGames(IEnumerable<GameProfile> profiles)
         {
+            ScanAllLocalInstalledGames(profiles, false);
+        }
+
+        public static void ScanAllLocalInstalledGames(IEnumerable<GameProfile> profiles, bool forceRefresh)
+        {
             if (profiles == null) return;
+
+            if (forceRefresh)
+            {
+                InvalidateScanCache();
+            }
+
+            DateTime now = DateTime.UtcNow;
+            var uncached = new List<GameProfile>();
 
             foreach (var profile in profiles)
             {
                 if (profile == null) continue;
-                try
+                string cacheKey = !string.IsNullOrEmpty(profile.Id) ? profile.Id : (profile.Name ?? "");
+                CachedScanEntry cached = null;
+
+                if (!forceRefresh && !string.IsNullOrEmpty(cacheKey))
                 {
-                    string detectedPath;
-                    bool installed = IsGameInstalled(profile, out detectedPath);
-                    profile.IsInstalled = installed;
-                    if (installed && !string.IsNullOrEmpty(detectedPath))
+                    lock (_scanCacheLock)
                     {
-                        string resolved = ResolveExecutablePath(detectedPath);
-                        profile.DetectedExecutablePath = !string.IsNullOrEmpty(resolved) ? resolved : detectedPath;
-                        if (profile.IconImage == null)
+                        CachedScanEntry entry;
+                        if (_scanCache.TryGetValue(cacheKey, out entry) &&
+                            (now - entry.ScannedUtc).TotalSeconds < ScanCacheTtlSeconds)
                         {
-                            profile.IconImage = ExtractGameIcon(profile.DetectedExecutablePath);
+                            cached = entry;
                         }
                     }
-                    else
+                }
+
+                if (cached != null)
+                {
+                    ApplyScanResult(profile, cached.IsInstalled, cached.DetectedPath);
+                }
+                else
+                {
+                    uncached.Add(profile);
+                }
+            }
+
+            if (uncached.Count == 0) return;
+
+            // Pre-warm shared shortcut and Steam library caches once before parallel per-profile detection
+            StandaloneGameDetector.WarmShortcutCache();
+
+            if (uncached.Count == 1)
+            {
+                ScanSingleProfileUncached(uncached[0], now);
+            }
+            else
+            {
+                var opts = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Math.Max(1, Environment.ProcessorCount)) };
+                Parallel.ForEach(uncached, opts, delegate(GameProfile profile)
+                {
+                    ScanSingleProfileUncached(profile, now);
+                });
+            }
+        }
+
+        private static void ScanSingleProfileUncached(GameProfile profile, DateTime now)
+        {
+            try
+            {
+                string cacheKey = !string.IsNullOrEmpty(profile.Id) ? profile.Id : (profile.Name ?? "");
+                string detectedPath;
+                bool installed = IsGameInstalled(profile, out detectedPath);
+                string resolvedPath = null;
+                if (installed && !string.IsNullOrEmpty(detectedPath))
+                {
+                    string resolved = ResolveExecutablePath(detectedPath);
+                    resolvedPath = !string.IsNullOrEmpty(resolved) ? resolved : detectedPath;
+                }
+
+                if (!string.IsNullOrEmpty(cacheKey))
+                {
+                    lock (_scanCacheLock)
                     {
-                        profile.DetectedExecutablePath = null;
+                        _scanCache[cacheKey] = new CachedScanEntry
+                        {
+                            IsInstalled = installed,
+                            DetectedPath = resolvedPath,
+                            ScannedUtc = now
+                        };
                     }
                 }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+
+                ApplyScanResult(profile, installed, resolvedPath);
+            }
+            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+        }
+
+        private static void ApplyScanResult(GameProfile profile, bool installed, string resolvedPath)
+        {
+            profile.IsInstalled = installed;
+            if (installed && !string.IsNullOrEmpty(resolvedPath))
+            {
+                profile.DetectedExecutablePath = resolvedPath;
+                if (profile.IconImage == null)
+                {
+                    profile.IconImage = ExtractGameIcon(resolvedPath);
+                }
+            }
+            else if (!profile.IsCustom)
+            {
+                profile.DetectedExecutablePath = null;
             }
         }
 
@@ -135,7 +250,10 @@ namespace ZenithOptimizer.Services
             if (id.Equals("roblox", StringComparison.OrdinalIgnoreCase)) return StandaloneGameDetector.DetectRoblox(out detectedPath);
             if (id.Equals("tekken7", StringComparison.OrdinalIgnoreCase) || id.Equals("tekken8", StringComparison.OrdinalIgnoreCase))
                 return StandaloneGameDetector.DetectTekken(id, out detectedPath);
+            if (id.Equals("bloodborne", StringComparison.OrdinalIgnoreCase)) return StandaloneGameDetector.DetectBloodborne(out detectedPath);
             if (id.Equals("acu", StringComparison.OrdinalIgnoreCase)) return StandaloneGameDetector.DetectAssassinCreedUnity(out detectedPath);
+            if (id.Equals("ac4bf", StringComparison.OrdinalIgnoreCase)) return StandaloneGameDetector.DetectAssassinCreedBlackFlag(out detectedPath);
+            if (id.Equals("magicchess", StringComparison.OrdinalIgnoreCase)) return StandaloneGameDetector.DetectMagicChess(out detectedPath);
 
             int steamAppId = 0;
             if (id.Equals("cs2", StringComparison.OrdinalIgnoreCase)) steamAppId = 730;
@@ -187,8 +305,8 @@ namespace ZenithOptimizer.Services
             if (IsGameRunning(profile, out runningProc))
             {
                 BringWindowToForeground(runningProc);
-                statusMessage = string.Format("✓ {0} is already active! Focused window and engaged 0.500ms low-latency mode.", profile.Name);
-                try { runningProc.Dispose(); } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                statusMessage = string.Format("{0} is already active. Focused window and engaged 0.500ms low-latency mode.", profile.Name);
+                try { runningProc.Dispose(); } catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
                 return true;
             }
 
@@ -196,7 +314,7 @@ namespace ZenithOptimizer.Services
             bool isInstalled = IsGameInstalled(profile, out detectedPath);
             if (!isInstalled)
             {
-                statusMessage = string.Format("✓ Pre-armed 0.500ms timer & High Performance mode, but {0} is not installed on this PC.", profile.Name);
+                statusMessage = string.Format("Pre-armed 0.500ms timer and High Performance mode, but {0} is not installed on this PC.", profile.Name);
                 return false;
             }
 

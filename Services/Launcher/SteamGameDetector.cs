@@ -7,6 +7,20 @@ namespace ZenithOptimizer.Services.Launcher
 {
     public static class SteamGameDetector
     {
+        private static readonly object _libCacheLock = new object();
+        private static List<string> _cachedLibPaths = null;
+        private static DateTime _libCacheUtc = DateTime.MinValue;
+        private const double LibCacheTtlSeconds = 30.0;
+
+        public static void InvalidateCache()
+        {
+            lock (_libCacheLock)
+            {
+                _cachedLibPaths = null;
+                _libCacheUtc = DateTime.MinValue;
+            }
+        }
+
         public static bool IsSteamClientInstalled()
         {
             try
@@ -17,12 +31,29 @@ namespace ZenithOptimizer.Services.Launcher
                 }
                 return File.Exists(@"C:\Program Files (x86)\Steam\steam.exe");
             }
-            catch { return false; }
+            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); return false; }
+        }
+
+        private static void AddUniquePath(List<string> list, HashSet<string> seen, string path)
+        {
+            if (!string.IsNullOrEmpty(path) && Directory.Exists(path) && seen.Add(path))
+            {
+                list.Add(path);
+            }
         }
 
         public static List<string> GetSteamLibraryPaths()
         {
+            lock (_libCacheLock)
+            {
+                if (_cachedLibPaths != null && (DateTime.UtcNow - _libCacheUtc).TotalSeconds < LibCacheTtlSeconds)
+                {
+                    return new List<string>(_cachedLibPaths);
+                }
+            }
+
             var list = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 string steamPath = null;
@@ -42,7 +73,7 @@ namespace ZenithOptimizer.Services.Launcher
 
                 if (Directory.Exists(steamPath))
                 {
-                    list.Add(steamPath);
+                    AddUniquePath(list, seen, steamPath);
                     string vdfPath = Path.Combine(steamPath, @"steamapps\libraryfolders.vdf");
                     if (File.Exists(vdfPath))
                     {
@@ -59,10 +90,7 @@ namespace ZenithOptimizer.Services.Launcher
                                     if (secondQuote > firstQuote)
                                     {
                                         string p = trimmed.Substring(firstQuote + 1, secondQuote - firstQuote - 1).Replace(@"\\", @"\");
-                                        if (Directory.Exists(p) && !list.Contains(p))
-                                        {
-                                            list.Add(p);
-                                        }
+                                        AddUniquePath(list, seen, p);
                                     }
                                 }
                             }
@@ -76,20 +104,21 @@ namespace ZenithOptimizer.Services.Launcher
                     {
                         if (drive.IsReady && drive.DriveType == DriveType.Fixed)
                         {
-                            string p1 = Path.Combine(drive.RootDirectory.FullName, "SteamLibrary");
-                            if (Directory.Exists(p1) && !list.Contains(p1)) list.Add(p1);
-
-                            string p2 = Path.Combine(drive.RootDirectory.FullName, "Steam");
-                            if (Directory.Exists(p2) && !list.Contains(p2)) list.Add(p2);
-
-                            string p3 = Path.Combine(drive.RootDirectory.FullName, @"Program Files (x86)\Steam");
-                            if (Directory.Exists(p3) && !list.Contains(p3)) list.Add(p3);
+                            AddUniquePath(list, seen, Path.Combine(drive.RootDirectory.FullName, "SteamLibrary"));
+                            AddUniquePath(list, seen, Path.Combine(drive.RootDirectory.FullName, "Steam"));
+                            AddUniquePath(list, seen, Path.Combine(drive.RootDirectory.FullName, @"Program Files (x86)\Steam"));
                         }
                     }
                     catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
                 }
             }
             catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+
+            lock (_libCacheLock)
+            {
+                _cachedLibPaths = new List<string>(list);
+                _libCacheUtc = DateTime.UtcNow;
+            }
             return list;
         }
 

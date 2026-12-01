@@ -1,10 +1,53 @@
 ﻿using System;
 using System.IO;
+using System.Text.RegularExpressions;
 
 namespace ZenithOptimizer.Services.Launcher
 {
     public static class RiotGameDetector
     {
+        public static string FindRiotClientExe()
+        {
+            string defaultClient = @"C:\Riot Games\Riot Client\RiotClientServices.exe";
+            if (File.Exists(defaultClient)) return defaultClient;
+
+            string jsonPath = @"C:\ProgramData\Riot Games\RiotClientInstalls.json";
+            if (File.Exists(jsonPath))
+            {
+                try
+                {
+                    string content = File.ReadAllText(jsonPath);
+                    foreach (Match m in Regex.Matches(content, @"""([^""]*RiotClientServices\.exe)""", RegexOptions.IgnoreCase))
+                    {
+                        string candidate = m.Groups[1].Value.Replace(@"\\", @"\").Replace('/', '\\');
+                        if (File.Exists(candidate)) return candidate;
+                    }
+                }
+                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+            }
+            return null;
+        }
+
+        private static string FindProductInstallDir(string productFolderName)
+        {
+            string metaPath = Path.Combine(@"C:\ProgramData\Riot Games\Metadata", productFolderName, productFolderName + ".product_settings.yaml");
+            if (File.Exists(metaPath))
+            {
+                try
+                {
+                    string yaml = File.ReadAllText(metaPath);
+                    Match m = Regex.Match(yaml, @"product_install_full_path:\s*""?([^""\r\n]+)""?", RegexOptions.IgnoreCase);
+                    if (m.Success)
+                    {
+                        string dir = m.Groups[1].Value.Trim().Replace('/', '\\');
+                        if (Directory.Exists(dir)) return dir;
+                    }
+                }
+                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+            }
+            return null;
+        }
+
         public static bool DetectValorant(out string detectedPath)
         {
             detectedPath = null;
@@ -15,32 +58,33 @@ namespace ZenithOptimizer.Services.Launcher
                 return true;
             }
 
-            string riotClient = @"C:\Riot Games\Riot Client\RiotClientServices.exe";
-            string valoDir = @"C:\Riot Games\VALORANT";
-            if (File.Exists(riotClient) && Directory.Exists(valoDir))
+            string riotClient = FindRiotClientExe();
+            string metaDir = FindProductInstallDir("valorant.live");
+            if (!string.IsNullOrEmpty(metaDir))
             {
-                detectedPath = riotClient;
+                string valoExe = Path.Combine(metaDir, "VALORANT.exe");
+                detectedPath = File.Exists(valoExe) ? valoExe : (!string.IsNullOrEmpty(riotClient) ? riotClient : metaDir);
                 return true;
             }
 
-            string jsonPath = @"C:\ProgramData\Riot Games\RiotClientInstalls.json";
-            if (File.Exists(jsonPath))
+            string[] directCandidates = new[]
             {
-                try
+                @"C:\Riot Games\VALORANT\live\VALORANT.exe",
+                @"D:\Riot Games\VALORANT\live\VALORANT.exe",
+                @"E:\Riot Games\VALORANT\live\VALORANT.exe"
+            };
+            foreach (string exe in directCandidates)
+            {
+                if (File.Exists(exe))
                 {
-                    string content = File.ReadAllText(jsonPath);
-                    if (content.IndexOf("VALORANT", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        detectedPath = File.Exists(riotClient) ? riotClient : jsonPath;
-                        return true;
-                    }
+                    detectedPath = exe;
+                    return true;
                 }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
             }
 
-            if (File.Exists(@"C:\Riot Games\VALORANT\live\VALORANT.exe"))
+            if (!string.IsNullOrEmpty(riotClient) && Directory.Exists(@"C:\Riot Games\VALORANT"))
             {
-                detectedPath = @"C:\Riot Games\VALORANT\live\VALORANT.exe";
+                detectedPath = riotClient;
                 return true;
             }
 
@@ -57,27 +101,28 @@ namespace ZenithOptimizer.Services.Launcher
                 return true;
             }
 
-            string leagueExe = @"C:\Riot Games\League of Legends\LeagueClient.exe";
-            if (File.Exists(leagueExe))
+            string riotClient = FindRiotClientExe();
+            string metaDir = FindProductInstallDir("league_of_legends.live");
+            if (!string.IsNullOrEmpty(metaDir))
             {
-                detectedPath = leagueExe;
+                string leagueClient = Path.Combine(metaDir, "LeagueClient.exe");
+                detectedPath = File.Exists(leagueClient) ? leagueClient : (!string.IsNullOrEmpty(riotClient) ? riotClient : metaDir);
                 return true;
             }
 
-            string riotClient = @"C:\Riot Games\Riot Client\RiotClientServices.exe";
-            string jsonPath = @"C:\ProgramData\Riot Games\RiotClientInstalls.json";
-            if (File.Exists(jsonPath))
+            string[] directCandidates = new[]
             {
-                try
+                @"C:\Riot Games\League of Legends\LeagueClient.exe",
+                @"D:\Riot Games\League of Legends\LeagueClient.exe",
+                @"E:\Riot Games\League of Legends\LeagueClient.exe"
+            };
+            foreach (string exe in directCandidates)
+            {
+                if (File.Exists(exe))
                 {
-                    string content = File.ReadAllText(jsonPath);
-                    if (content.IndexOf("League of Legends", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        detectedPath = File.Exists(riotClient) ? riotClient : leagueExe;
-                        return true;
-                    }
+                    detectedPath = exe;
+                    return true;
                 }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
             }
 
             return false;
