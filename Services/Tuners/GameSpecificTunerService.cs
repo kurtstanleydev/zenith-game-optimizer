@@ -46,6 +46,7 @@ namespace ZenithOptimizer.Services
         private readonly ValorantTuner _valorant;
         private readonly TekkenTuner _tekken;
         private readonly OtherGamesTuner _otherGames;
+        private readonly TimerResolutionEngine _timerEngine;
 
         public RobloxTuner Roblox { get { return _roblox; } }
         public BlueStacksTuner BlueStacks { get { return _blueStacks; } }
@@ -58,6 +59,7 @@ namespace ZenithOptimizer.Services
 
         public GameSpecificTunerService(BlueStacksOptimizer bs, TimerResolutionEngine t = null, SystemTweaksService s = null, MemoryPurgeService m = null, NetworkOptimizer n = null)
         {
+            _timerEngine = t;
             _roblox = new RobloxTuner();
             _blueStacks = new BlueStacksTuner(bs);
             _league = new LeagueTuner();
@@ -73,7 +75,7 @@ namespace ZenithOptimizer.Services
             if (id == "roblox") return _roblox;
             if (id == "bluestacks" || id == "mlbb") return _blueStacks;
             if (id == "league" || id == "lol") return _league;
-            if (id == "valorant") return _valorant;
+            if (id == "valorant" || id == "valo") return _valorant;
             if (id == "tekken" || id == "tekken7" || id == "tekken8") return _tekken;
             return _otherGames;
         }

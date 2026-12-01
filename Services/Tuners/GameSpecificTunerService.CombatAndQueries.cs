@@ -15,8 +15,26 @@ namespace ZenithOptimizer.Services
         public bool RestoreMouseInputPacing(out string m) { return ProcessTunerHelper.RestoreMouseInputPacing(out m); }
         public bool IsFsoBypassActive(string exe) { return TunerHelper.IsFsoBypassActive(exe); }
         public bool IsGpuPreferenceActive(string exe) { return TunerHelper.IsGpuPreferenceActive(exe); }
-        public bool IsTimerResolutionActive() { return true; }
-        public bool IsRawMouseActive() { return true; }
+        public bool IsTimerResolutionActive()
+        {
+            return _timerEngine != null && _timerEngine.IsHighResolutionActive;
+        }
+        public bool IsRawMouseActive()
+        {
+            try
+            {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Mouse"))
+                {
+                    if (key != null)
+                    {
+                        object spd = key.GetValue("MouseSpeed");
+                        if (spd != null && spd.ToString() == "0") return true;
+                    }
+                }
+            }
+            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+            return false;
+        }
         public bool VerifyHighPollingMouseBuffer(out string m) { return ProcessTunerHelper.EnforceRawMouseInputPacing(out m); }
     }
 }

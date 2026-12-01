@@ -25,8 +25,11 @@ namespace ZenithOptimizer.Services.Tuners
             return GetLeagueStatus();
         }
 
+        private static string _cachedConfigPath;
+
         public string GetLeagueConfigPath()
         {
+            if (!string.IsNullOrEmpty(_cachedConfigPath) && File.Exists(_cachedConfigPath)) return _cachedConfigPath;
             string[] candidates = new[]
             {
                 @"C:\Riot Games\League of Legends\Config\game.cfg",
@@ -35,7 +38,7 @@ namespace ZenithOptimizer.Services.Tuners
             };
             foreach (string path in candidates)
             {
-                if (File.Exists(path)) return path;
+                if (File.Exists(path)) { _cachedConfigPath = path; return path; }
             }
             try
             {
@@ -47,7 +50,7 @@ namespace ZenithOptimizer.Services.Tuners
                         if (val != null)
                         {
                             string p = Path.Combine(val.ToString(), @"Config\game.cfg");
-                            if (File.Exists(p)) return p;
+                            if (File.Exists(p)) { _cachedConfigPath = p; return p; }
                         }
                     }
                 }
@@ -75,12 +78,22 @@ namespace ZenithOptimizer.Services.Tuners
 
         private bool UpdateGameCfg(string section, string key, string value, string successMsg, out string message)
         {
+            if (TunerHelper.IsProcessRunning("League of Legends"))
+            {
+                message = "Close active League of Legends match before modifying game.cfg.";
+                return true;
+            }
             string path = GetLeagueConfigPath();
             return TunerHelper.UpdateIniSetting(path, section, key, value, successMsg, out message);
         }
 
         public bool OptimizeLeagueGameConfig(out string message)
         {
+            if (TunerHelper.IsProcessRunning("League of Legends"))
+            {
+                message = "Close active League of Legends match before modifying game.cfg.";
+                return true;
+            }
             string path = GetLeagueConfigPath();
             if (!File.Exists(path)) { message = "League of Legends game.cfg not found."; return false; }
             try
@@ -91,7 +104,7 @@ namespace ZenithOptimizer.Services.Tuners
                 text = TunerHelper.ReplaceOrInsert(text, "Performance", "CharacterInking", "0");
                 text = TunerHelper.ReplaceOrInsert(text, "Performance", "EnableHUDAnimations", "0");
                 text = TunerHelper.ReplaceOrInsert(text, "General", "WaitForVerticalSync", "0");
-                File.WriteAllText(path, text);
+                TunerHelper.WriteFileAtomic(path, text);
                 message = "game.cfg optimized: Shadows disabled, Character inking off, VSync disabled.";
                 return true;
             }
@@ -205,8 +218,8 @@ namespace ZenithOptimizer.Services.Tuners
             freedBytes = 0;
             try
             {
-                foreach (Process p in Process.GetProcessesByName("LeagueClientUx")) { try { p.MinWorkingSet = (IntPtr)1000; freedBytes += 150 * 1024 * 1024; } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); } }
-                message = "LeagueClientUx Chromium memory leak purged & memory reclaimed.";
+                freedBytes = new MemoryPurgeService().PurgeSafeBackgroundMemory();
+                message = string.Format("Background memory trimmed ({0:N0} MB reclaimed; active League client protected).", freedBytes / (1024 * 1024));
                 return true;
             }
             catch (Exception ex) { message = "UX Memory: " + ex.Message; return false; }
@@ -245,6 +258,7 @@ namespace ZenithOptimizer.Services.Tuners
 
         public bool ApplyLeagueMasterPreset(out string message)
         {
+            if (TunerHelper.IsProcessRunning("League of Legends")) { message = "Close active League of Legends match before modifying game.cfg."; return true; }
             string path = GetLeagueConfigPath();
             if (!File.Exists(path)) { message = "League config not found."; return false; }
             try
@@ -255,7 +269,7 @@ namespace ZenithOptimizer.Services.Tuners
                 text = TunerHelper.ReplaceOrInsert(text, "Performance", "CharacterInking", "0");
                 text = TunerHelper.ReplaceOrInsert(text, "General", "WaitForVerticalSync", "0");
                 text = TunerHelper.ReplaceOrInsert(text, "General", "AutoAcquireTarget", "0");
-                File.WriteAllText(path, text);
+                TunerHelper.WriteFileAtomic(path, text);
                 message = "League Master Preset deployed: Competitive low-latency settings applied.";
                 return true;
             }
@@ -266,6 +280,7 @@ namespace ZenithOptimizer.Services.Tuners
 
         public bool ApplyChallengerAdcConfig(out string message)
         {
+            if (TunerHelper.IsProcessRunning("League of Legends")) { message = "Close active League of Legends match before modifying game.cfg."; return true; }
             string path = GetLeagueConfigPath();
             if (!File.Exists(path)) { message = "League config not found."; return false; }
             try
@@ -275,7 +290,7 @@ namespace ZenithOptimizer.Services.Tuners
                 text = TunerHelper.ReplaceOrInsert(text, "Game", "AttackMoveOnCursor", "1");
                 text = TunerHelper.ReplaceOrInsert(text, "QuickCast", "AllSmartCast", "1");
                 text = TunerHelper.ReplaceOrInsert(text, "General", "AutoAcquireTarget", "0");
-                File.WriteAllText(path, text);
+                TunerHelper.WriteFileAtomic(path, text);
                 message = "Challenger ADC Preset active: Attack-Move on Cursor, instant smart cast, auto-attack disabled.";
                 return true;
             }
@@ -287,6 +302,7 @@ namespace ZenithOptimizer.Services.Tuners
 
         public bool ApplyChallengerApexMacroCombo(out string message)
         {
+            if (TunerHelper.IsProcessRunning("League of Legends")) { message = "Close active League of Legends match before modifying game.cfg."; return true; }
             string path = GetLeagueConfigPath();
             if (!File.Exists(path)) { message = "League config not found."; return false; }
             try
@@ -298,7 +314,7 @@ namespace ZenithOptimizer.Services.Tuners
                 text = TunerHelper.ReplaceOrInsert(text, "Performance", "ShadowsEnabled", "0");
                 text = TunerHelper.ReplaceOrInsert(text, "Performance", "CharacterInking", "0");
                 text = TunerHelper.ReplaceOrInsert(text, "General", "WaitForVerticalSync", "0");
-                File.WriteAllText(path, text);
+                TunerHelper.WriteFileAtomic(path, text);
                 message = "Challenger Apex Macro Combo active! Attack-Move on Cursor, zero shadows, instant casting enabled.";
                 return true;
             }

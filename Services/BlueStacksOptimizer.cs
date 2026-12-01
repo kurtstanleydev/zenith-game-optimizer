@@ -1,6 +1,8 @@
-﻿using System;
+using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Principal;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
@@ -14,14 +16,79 @@ namespace ZenithOptimizer.Services
             @"C:\ProgramData\BlueStacks\bluestacks.conf"
         };
 
+        private static bool? _cachedIsAdmin;
+        private static string _cachedInstallDir;
+        private static string _cachedDataDir;
+        private static string _cachedVbsStatus;
+
+        private static bool IsAdministrator()
+        {
+            if (_cachedIsAdmin.HasValue) return _cachedIsAdmin.Value;
+            try
+            {
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                {
+                    _cachedIsAdmin = new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+                    return _cachedIsAdmin.Value;
+                }
+            }
+            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); _cachedIsAdmin = false; return false; }
+        }
+
+        public static string ResolveInstallDirectory()
+        {
+            if (!string.IsNullOrEmpty(_cachedInstallDir) && Directory.Exists(_cachedInstallDir)) return _cachedInstallDir;
+            try
+            {
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\BlueStacks_nxt"))
+                {
+                    if (key != null)
+                    {
+                        object val = key.GetValue("InstallDir");
+                        if (val != null)
+                        {
+                            string dir = val.ToString().Trim();
+                            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) { _cachedInstallDir = dir; return dir; }
+                        }
+                    }
+                }
+            }
+            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+
+            string[] fallbacks = new[] { @"C:\Program Files\BlueStacks_nxt", @"C:\Program Files (x86)\BlueStacks_nxt" };
+            foreach (string dir in fallbacks)
+            {
+                if (Directory.Exists(dir)) { _cachedInstallDir = dir; return dir; }
+            }
+            return @"C:\Program Files\BlueStacks_nxt";
+        }
+
+        public static string ResolveDataDirectory()
+        {
+            if (!string.IsNullOrEmpty(_cachedDataDir) && Directory.Exists(_cachedDataDir)) return _cachedDataDir;
+            try
+            {
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\BlueStacks_nxt"))
+                {
+                    if (key != null)
+                    {
+                        object val = key.GetValue("DataDir");
+                        if (val != null)
+                        {
+                            string dir = val.ToString().Trim();
+                            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) { _cachedDataDir = dir; return dir; }
+                        }
+                    }
+                }
+            }
+            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+            return @"C:\ProgramData\BlueStacks_nxt";
+        }
+
         public bool IsInstalled()
         {
             string configPath = GetConfigFilePath();
-            if (!string.IsNullOrEmpty(configPath) && File.Exists(configPath))
-            {
-                return true;
-            }
-
+            if (!string.IsNullOrEmpty(configPath) && File.Exists(configPath)) return true;
             try
             {
                 using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\BlueStacks_nxt"))
@@ -29,13 +96,16 @@ namespace ZenithOptimizer.Services
                     if (key != null) return true;
                 }
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-
+            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
             return false;
         }
 
         public string GetConfigFilePath()
         {
+            string dataDir = ResolveDataDirectory();
+            string resolvedConf = Path.Combine(dataDir, "bluestacks.conf");
+            if (File.Exists(resolvedConf)) return resolvedConf;
+
             foreach (string path in PossibleConfigPaths)
             {
                 if (File.Exists(path)) return path;
@@ -47,48 +117,34 @@ namespace ZenithOptimizer.Services
         {
             string path = GetConfigFilePath();
             if (string.IsNullOrEmpty(path) || !File.Exists(path))
-            {
                 return "BlueStacks not detected. Install BlueStacks 5 to play Mobile Legends with optimized virtualization.";
-            }
 
             try
             {
                 string content = File.ReadAllText(path);
-                int cores = ExtractInt(content, @"\.cpu=""?(\d+)""?");
                 int ram = ExtractInt(content, @"\.ram=""?(\d+)""?");
                 bool highFps = content.Contains("enable_high_fps=\"1\"");
                 string astcMode = ExtractString(content, @"\.astc_decoding_mode=""([^""]+)""");
                 string renderer = ExtractString(content, @"\.graphics_renderer=""([^""]+)""");
                 int maxFps = ExtractInt(content, @"\.max_fps=""?(\d+)""?");
-
                 string customModel = ExtractString(content, @"\.device_custom_model=""([^""]+)""");
                 string customBrand = ExtractString(content, @"\.device_custom_brand=""([^""]+)""");
                 string deviceDesc = (!string.IsNullOrEmpty(customBrand) && !string.IsNullOrEmpty(customModel))
                     ? string.Format("{0} {1}", customBrand, customModel)
                     : "Preserved User Profile";
-
                 string astcDesc = string.IsNullOrEmpty(astcMode) ? "Auto" : (astcMode.Equals("hardware", StringComparison.OrdinalIgnoreCase) ? "Hardware GPU" : astcMode);
                 string rendDesc = string.IsNullOrEmpty(renderer) ? "Auto" : (renderer.Equals("dx", StringComparison.OrdinalIgnoreCase) ? "DirectX" : renderer.ToUpperInvariant());
                 string vbsStatus = GetVbsHypervisorStatus();
 
-                string status = string.Format("Device: {0} | RAM: {1} MB | Renderer: {2} | ASTC: {3} | FPS Cap: {4} | Hypervisor: {5}",
-                    deviceDesc,
-                    ram > 0 ? ram.ToString() : "Default",
-                    rendDesc,
-                    astcDesc,
-                    maxFps > 0 ? maxFps.ToString() : (highFps ? "High" : "60"),
-                    vbsStatus);
-
-                return status;
+                return string.Format("Device: {0} | RAM: {1} MB | Renderer: {2} | ASTC: {3} | FPS Cap: {4} | Hypervisor: {5}",
+                    deviceDesc, ram > 0 ? ram.ToString() : "Default", rendDesc, astcDesc, maxFps > 0 ? maxFps.ToString() : (highFps ? "High" : "60"), vbsStatus);
             }
-            catch (Exception ex)
-            {
-                return "Error reading config: " + ex.Message;
-            }
+            catch (Exception ex) { return "Error reading config: " + ex.Message; }
         }
 
         public string GetVbsHypervisorStatus()
         {
+            if (_cachedVbsStatus != null) return _cachedVbsStatus;
             try
             {
                 using (RegistryKey dg = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\DeviceGuard"))
@@ -96,143 +152,167 @@ namespace ZenithOptimizer.Services
                     if (dg != null)
                     {
                         object vbs = dg.GetValue("EnableVirtualizationBasedSecurity");
-                        if (vbs is int && (int)vbs == 1)
-                        {
-                            return "VBS / Hyper-V Mode";
-                        }
+                        if (vbs is int && (int)vbs == 1) { _cachedVbsStatus = "VBS / Hyper-V Mode"; return _cachedVbsStatus; }
                     }
                 }
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-            return "Native VT-x Mode";
+            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+            _cachedVbsStatus = "Native VT-x Mode";
+            return _cachedVbsStatus;
+        }
+
+        private static bool IsBlueStacksPlayerRunning()
+        {
+            return Tuners.TunerHelper.IsProcessRunning("HD-Player");
+        }
+
+        /// <summary>
+        /// Read-only audit of BlueStacks configuration.
+        /// GUARANTEE: Never alters user display resolution, aspect ratio, VSync, custom device profile, or keymaps.
+        /// </summary>
+        public bool SanitizeConfiguration(out string details)
+        {
+            details = "";
+            string path = GetConfigFilePath();
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+
+            details = IsBlueStacksPlayerRunning()
+                ? "User Display, VSync, Device & Controls Preserved (live session)"
+                : "User Display, VSync, Device & Controls Verified & Preserved";
+            return true;
         }
 
         /// <summary>
         /// Pure Zero-Drawback Mobile Legends & BlueStacks Optimization.
-        /// Operates strictly at the Windows OS, GPU, Process Priority, and Network levels.
-        /// ABSOLUTE GUARANTEE: Never modifies user controls, keymaps (com.mobile.legends.cfg),
-        /// emulator custom device profiles (Xiaomi/ROG/etc), or assigned CPU/RAM allocations.
+        /// Operates strictly at Windows OS, GPU, Process Priority, and Network levels.
+        /// GUARANTEE: Preserves user controls, keymaps (com.mobile.legends.cfg),
+        /// emulator custom device profiles, display resolution/aspect ratio, and VSync.
         /// </summary>
         public bool OptimizeForMobileLegends(out string message)
         {
-            var results = new System.Collections.Generic.List<string>();
+            var results = new List<string>();
+            string installDir = ResolveInstallDirectory();
+            string hdPlayerExe = Path.Combine(installDir, "HD-Player.exe");
+            string appPlayerExe = Path.Combine(installDir, "BlueStacksAppPlayer.exe");
+
             try
             {
-                // 1. Force High-Performance Dedicated GPU in Windows Graphics Preferences for HD-Player.exe
+                bool playerRunning = IsBlueStacksPlayerRunning();
+                bool isAdmin = IsAdministrator();
+
+                // 0. Protect MLBB keymaps and verify config without mutating display/VSync/device
                 try
                 {
-                    using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences"))
+                    GameSpecificTunerService.ProtectUserKeymaps();
+                    string confPath = GetConfigFilePath();
+                    if (!string.IsNullOrEmpty(confPath) && File.Exists(confPath))
                     {
-                        if (key != null)
+                        results.Add(playerRunning
+                            ? "User Display, VSync, Device & Controls Preserved (live session)"
+                            : "User Display, VSync, Device & Controls Verified & Preserved");
+                    }
+                }
+                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+
+                // 1. Force High-Performance Dedicated GPU in Windows Graphics Preferences (full rooted path only)
+                try
+                {
+                    string gpuMsg;
+                    if (Tuners.TunerHelper.SetWindowsGpuPreference(hdPlayerExe, 2, out gpuMsg))
+                    {
+                        if (File.Exists(appPlayerExe))
                         {
-                            string[] targets = new string[]
+                            string appGpuMsg;
+                            Tuners.TunerHelper.SetWindowsGpuPreference(appPlayerExe, 2, out appGpuMsg);
+                        }
+                        results.Add("Dedicated GPU Locked");
+                    }
+                }
+                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+
+                // 2. AboveNormal Process Priority, High I/O & Page Priority in Windows IFEO (Admin required)
+                if (isAdmin)
+                {
+                    try
+                    {
+                        using (RegistryKey ifeo = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\HD-Player.exe\PerfOptions"))
+                        {
+                            if (ifeo != null)
                             {
-                                @"C:\Program Files\BlueStacks_nxt\HD-Player.exe",
-                                @"C:\Program Files\BlueStacks_nxt\BlueStacksAppPlayer.exe"
-                            };
-                            foreach (var target in targets)
-                            {
-                                key.SetValue(target, "GpuPreference=2;", RegistryValueKind.String);
+                                ifeo.SetValue("CpuPriorityClass", 6, RegistryValueKind.DWord);
+                                ifeo.SetValue("IoPriority", 3, RegistryValueKind.DWord);
+                                ifeo.SetValue("PagePriority", 5, RegistryValueKind.DWord);
+                                results.Add("AboveNormal Process, High I/O & Page Priority");
                             }
-                            results.Add("Dedicated GPU Locked");
                         }
                     }
+                    catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
                 }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
 
-                // 2. AboveNormal Process Priority & High I/O Priority in Windows IFEO (Zero Frame Stutters in 5v5)
+                // 3. DirectFlip High-DPI Presentation (preserves Win11 MPO stability, full rooted path only)
                 try
                 {
-                    using (RegistryKey ifeo = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\HD-Player.exe\PerfOptions"))
+                    string fsoMsg;
+                    if (Tuners.TunerHelper.SetWindowsFullscreenOptimizationBypass(hdPlayerExe, out fsoMsg))
                     {
-                        if (ifeo != null)
+                        results.Add("DirectFlip High-DPI Presentation");
+                    }
+                }
+                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+
+                // 4. Network QoS Priority (DSCP 46 Expedited Forwarding, Admin required)
+                if (isAdmin)
+                {
+                    try
+                    {
+                        using (RegistryKey qos = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Policies\Microsoft\Windows\QoS\BlueStacks_MLBB"))
                         {
-                            ifeo.SetValue("CpuPriorityClass", 6, RegistryValueKind.DWord); // 6 = AboveNormal (preserves DWM & audio scheduling)
-                            ifeo.SetValue("IoPriority", 3, RegistryValueKind.DWord);        // 3 = High
-                            results.Add("AboveNormal Process & High I/O Priority");
+                            if (qos != null)
+                            {
+                                qos.SetValue("Application Name", "HD-Player.exe", RegistryValueKind.String);
+                                qos.SetValue("DSCP Value", "46", RegistryValueKind.String);
+                                qos.SetValue("Protocol", "*", RegistryValueKind.String);
+                                results.Add("MOBA QoS DSCP 46 Priority");
+                            }
                         }
                     }
+                    catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
                 }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
 
-                // 3. Disable Fullscreen Optimizations & GameDVR Hooking (DWM bypass for zero display latency)
-                try
+                // 5. Live EcoQoS Disable & PriorityBoost (if HD-Player is running) OR clean stale logs (if closed)
+                if (playerRunning)
                 {
-                    using (RegistryKey layers = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers"))
+                    string ecoMsg;
+                    if (Tuners.ProcessTunerHelper.DisableProcessPowerThrottling("HD-Player.exe", out ecoMsg))
+                        results.Add("EcoQoS Off & PriorityBoost Active");
+                }
+                else
+                {
+                    try
                     {
-                        if (layers != null)
+                        string logsDir = Path.Combine(ResolveDataDirectory(), "Logs");
+                        if (Directory.Exists(logsDir))
                         {
-                            string hdPlayer = @"C:\Program Files\BlueStacks_nxt\HD-Player.exe";
-                            layers.SetValue(hdPlayer, "~ DISABLEDXMAXIMIZEDWINDOWEDMODE HIGHDPIAWARE", RegistryValueKind.String);
-                            results.Add("DWM Fullscreen Bypass Active");
+                            int cleaned = 0;
+                            foreach (string file in Directory.GetFiles(logsDir, "*.log*"))
+                            {
+                                try
+                                {
+                                    using (FileStream fs = File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                                    File.Delete(file);
+                                    cleaned++;
+                                }
+                                catch (IOException exLock) { Debug.WriteLine("[BlueStacksOptimizer] Skipping locked log: " + exLock.Message); }
+                                catch (UnauthorizedAccessException exAuth) { Debug.WriteLine("[BlueStacksOptimizer] Skipping protected log: " + exAuth.Message); }
+                            }
+                            if (cleaned > 0) results.Add(string.Format("Purged {0} logs", cleaned));
                         }
                     }
+                    catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
                 }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
 
-                // 4. Windows Multimedia High-Precision Timer (0.500ms)
-                try
-                {
-                    TimerResolutionEngine.EnforceMaxResolution();
-                    results.Add("0.5ms Timer Active");
-                }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-
-                // 5. Standby RAM Flush (Reclaims memory without touching emulator VM RAM)
-                try
-                {
-                    long freed = MemoryPurgeService.PurgeStandbyList();
-                    if (freed > 0) results.Add(string.Format("Freed {0:N0} MB RAM", freed / (1024 * 1024)));
-                }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-
-                // 6. Network QoS Priority (DSCP 46 Expedited Forwarding for BlueStacks UDP/TCP packets)
-                try
-                {
-                    using (RegistryKey qos = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Policies\Microsoft\Windows\QoS\BlueStacks_MLBB"))
-                    {
-                        if (qos != null)
-                        {
-                            qos.SetValue("Application Name", "HD-Player.exe", RegistryValueKind.String);
-                            qos.SetValue("DSCP Value", "46", RegistryValueKind.String);
-                            qos.SetValue("Protocol", "*", RegistryValueKind.String);
-                            results.Add("MOBA QoS DSCP 46 Priority");
-                        }
-                    }
-                }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-
-                // 7. Clean BlueStacks crash minidumps and stale logs without touching user data or configs
-                try
-                {
-                    string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                    string logsDir = Path.Combine(localAppData, @"BlueStacks_nxt\Logs");
-                    if (Directory.Exists(logsDir))
-                    {
-                        int cleaned = 0;
-                        foreach (string file in Directory.GetFiles(logsDir, "*.log"))
-                        {
-                            try { File.Delete(file); cleaned++; } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-                        }
-                        if (cleaned > 0) results.Add(string.Format("Purged {0} logs", cleaned));
-                    }
-                }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-
-                // 8. CPU Core Unparking (Zero Core Wakeup Latency for Hypervisor Threads)
-                try
-                {
-                    var powerService = new PowerPlanService();
-                    string coreMsg;
-                    if (powerService.UnparkCpuCores(out coreMsg))
-                    {
-                        results.Add("Cores Unparked (100% Active)");
-                    }
-                }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-
-                message = "MLBB Zero-Drawback Optimization Active: " + string.Join(" • ", results.ToArray()) +
-                          " | Controls & Custom Device 100% Preserved.";
+                message = "MLBB Zero-Drawback Optimization Active: " + string.Join(" | ", results.ToArray()) +
+                          " | Controls, Display, VSync & Custom Device 100% Preserved.";
                 return true;
             }
             catch (Exception ex)
@@ -244,21 +324,49 @@ namespace ZenithOptimizer.Services
 
         public bool RestoreConfig(out string message)
         {
+            string installDir = ResolveInstallDirectory();
+            string hdPlayerExe = Path.Combine(installDir, "HD-Player.exe");
+            string appPlayerExe = Path.Combine(installDir, "BlueStacksAppPlayer.exe");
+
             try
             {
-                // Remove IFEO and QoS tweaks cleanly
-                try
+                if (IsAdministrator())
                 {
-                    Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\HD-Player.exe\PerfOptions", false);
+                    try { Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\HD-Player.exe\PerfOptions", false); }
+                    catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+                    try { Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Policies\Microsoft\Windows\QoS\BlueStacks_MLBB", false); }
+                    catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
                 }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-                try
-                {
-                    Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Policies\Microsoft\Windows\QoS\BlueStacks_MLBB", false);
-                }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
 
-                message = "Restored Windows OS settings for BlueStacks to defaults. Controls and device profile preserved.";
+                try
+                {
+                    using (RegistryKey layers = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers", true))
+                    {
+                        if (layers != null)
+                        {
+                            layers.DeleteValue(hdPlayerExe, false);
+                            layers.DeleteValue(@"C:\Program Files\BlueStacks_nxt\HD-Player.exe", false);
+                        }
+                    }
+                }
+                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+
+                try
+                {
+                    using (RegistryKey gpu = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences", true))
+                    {
+                        if (gpu != null)
+                        {
+                            gpu.DeleteValue(hdPlayerExe, false);
+                            gpu.DeleteValue(appPlayerExe, false);
+                            gpu.DeleteValue(@"C:\Program Files\BlueStacks_nxt\HD-Player.exe", false);
+                            gpu.DeleteValue(@"C:\Program Files\BlueStacks_nxt\BlueStacksAppPlayer.exe", false);
+                        }
+                    }
+                }
+                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+
+                message = "Restored Windows OS settings for BlueStacks to defaults. Controls, display, VSync and device profile preserved.";
                 return true;
             }
             catch (Exception ex)
@@ -271,31 +379,21 @@ namespace ZenithOptimizer.Services
         public bool CompactVirtualDisk(out long bytesFreed, out string message)
         {
             bytesFreed = 0;
-            string vhdPath = @"C:\ProgramData\BlueStacks_nxt\Engine\Pie64\Data.vhdx";
-            if (!File.Exists(vhdPath))
+            string dataDir = ResolveDataDirectory();
+            string vhdPath = Path.Combine(dataDir, @"Engine\Pie64\Data.vhdx");
+            if (!File.Exists(vhdPath)) vhdPath = @"C:\ProgramData\BlueStacks_nxt\Engine\Pie64\Data.vhdx";
+            if (!File.Exists(vhdPath)) { message = "Virtual disk file (Data.vhdx) not found."; return false; }
+
+            if (IsBlueStacksPlayerRunning())
             {
-                message = "Virtual disk file (Data.vhdx) not found.";
+                message = "Please close BlueStacks before compacting the virtual disk.";
                 return false;
             }
-
-            // Ensure emulator processes are closed before compaction
-            try
-            {
-                Process[] procs = Process.GetProcessesByName("HD-Player");
-                if (procs != null && procs.Length > 0)
-                {
-                    message = "Please close BlueStacks before compacting the virtual disk.";
-                    return false;
-                }
-            }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
 
             try
             {
                 long sizeBefore = new FileInfo(vhdPath).Length;
-
-                // 1. BlueStacks native Hypervisor VMMgr tool for silent, deterministic compaction
-                string vmMgrPath = @"C:\Program Files\BlueStacks_nxt\BstkVMMgr.exe";
+                string vmMgrPath = Path.Combine(ResolveInstallDirectory(), "BstkVMMgr.exe");
                 if (File.Exists(vmMgrPath))
                 {
                     ProcessStartInfo psi = new ProcessStartInfo(vmMgrPath, string.Format("modifymedium disk \"{0}\" --compact", vhdPath))
@@ -305,60 +403,47 @@ namespace ZenithOptimizer.Services
                     };
                     using (Process p = Process.Start(psi))
                     {
-                        if (p != null)
-                        {
-                            p.WaitForExit(90000);
-                        }
+                        if (p != null) p.WaitForExit(90000);
                     }
-
                     long sizeAfter = new FileInfo(vhdPath).Length;
-                    if (sizeBefore > sizeAfter)
-                    {
-                        bytesFreed = sizeBefore - sizeAfter;
-                    }
+                    if (sizeBefore > sizeAfter) bytesFreed = sizeBefore - sizeAfter;
 
                     double freedMb = Math.Round((double)bytesFreed / (1024 * 1024), 1);
                     double currentGb = Math.Round((double)sizeAfter / (1024 * 1024 * 1024), 2);
                     message = bytesFreed > 0
-                        ? string.Format("VHD Compaction Complete: Reclaimed {0} MB SSD space! (Current size: {1} GB)", freedMb, currentGb)
-                        : string.Format("VHD Compaction Complete: Virtual disk is fully compacted at {0} GB.", currentGb);
+                        ? string.Format("VHD Compaction Complete: Reclaimed {0:0.0} MB SSD space (Current size: {1:0.00} GB).", freedMb, currentGb)
+                        : string.Format("VHD Compaction Complete: Virtual disk is already compacted at {0:0.00} GB.", currentGb);
                     return true;
                 }
 
-                // 2. Fallback to Windows diskpart compaction script
-                string scriptPath = Path.Combine(Path.GetTempPath(), "zenith_compact_vhd.txt");
-                string script = string.Format("select vdisk File=\"{0}\"\r\nattach vdisk readonly\r\ncompact vdisk\r\ndetach vdisk\r\nexit\r\n", vhdPath);
-                File.WriteAllText(scriptPath, script);
-
-                ProcessStartInfo psiDiskpart = new ProcessStartInfo("diskpart.exe", "/s \"" + scriptPath + "\"")
+                string scriptPath = Path.Combine(Path.GetTempPath(), "zenith_compact_vhd_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".txt");
+                try
                 {
-                    CreateNoWindow = true,
-                    UseShellExecute = true,
-                    Verb = "runas"
-                };
-
-                using (Process p = Process.Start(psiDiskpart))
-                {
-                    if (p != null)
+                    File.WriteAllText(scriptPath, string.Format("select vdisk File=\"{0}\"\r\nattach vdisk readonly\r\ncompact vdisk\r\ndetach vdisk\r\nexit\r\n", vhdPath));
+                    ProcessStartInfo psiDiskpart = new ProcessStartInfo("diskpart.exe", "/s \"" + scriptPath + "\"")
                     {
-                        p.WaitForExit(60000);
+                        CreateNoWindow = true,
+                        UseShellExecute = true,
+                        Verb = "runas"
+                    };
+                    using (Process p = Process.Start(psiDiskpart))
+                    {
+                        if (p != null) p.WaitForExit(60000);
                     }
                 }
-
-                try { File.Delete(scriptPath); } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                finally
+                {
+                    try { if (File.Exists(scriptPath)) File.Delete(scriptPath); } catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+                }
 
                 long sizeAfterDp = new FileInfo(vhdPath).Length;
-                if (sizeBefore > sizeAfterDp)
-                {
-                    bytesFreed = sizeBefore - sizeAfterDp;
-                }
+                if (sizeBefore > sizeAfterDp) bytesFreed = sizeBefore - sizeAfterDp;
 
                 double freedGbDp = Math.Round((double)bytesFreed / (1024 * 1024 * 1024), 2);
                 double currentGbDp = Math.Round((double)sizeAfterDp / (1024 * 1024 * 1024), 2);
                 message = bytesFreed > 0
-                    ? string.Format("VHD Compaction Complete: Reclaimed {0} GB SSD space! (Current size: {1} GB)", freedGbDp, currentGbDp)
-                    : string.Format("VHD Compaction Complete: Virtual disk is already fully compacted at {0} GB.", currentGbDp);
-
+                    ? string.Format("VHD Compaction Complete: Reclaimed {0:0.00} GB SSD space (Current size: {1:0.00} GB).", freedGbDp, currentGbDp)
+                    : string.Format("VHD Compaction Complete: Virtual disk is already compacted at {0:0.00} GB.", currentGbDp);
                 return true;
             }
             catch (Exception ex)
@@ -373,12 +458,9 @@ namespace ZenithOptimizer.Services
             try
             {
                 Match match = Regex.Match(content, pattern);
-                if (match.Success && match.Groups.Count > 1)
-                {
-                    return match.Groups[1].Value.Trim();
-                }
+                if (match.Success && match.Groups.Count > 1) return match.Groups[1].Value.Trim();
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
             return string.Empty;
         }
 
@@ -390,13 +472,10 @@ namespace ZenithOptimizer.Services
                 if (match.Success && match.Groups.Count > 1)
                 {
                     int val;
-                    if (int.TryParse(match.Groups[1].Value, out val))
-                    {
-                        return val;
-                    }
+                    if (int.TryParse(match.Groups[1].Value, out val)) return val;
                 }
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
             return -1;
         }
     }

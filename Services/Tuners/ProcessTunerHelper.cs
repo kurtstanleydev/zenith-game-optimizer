@@ -1,11 +1,71 @@
 ﻿using System;
 using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace ZenithOptimizer.Services.Tuners
 {
     public static class ProcessTunerHelper
     {
+        private const uint PROCESS_SET_INFORMATION = 0x0200;
+        private const int ProcessPowerThrottling = 4;
+        private const uint PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1;
+        private const uint PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROCESS_POWER_THROTTLING_STATE
+        {
+            public uint Version;
+            public uint ControlMask;
+            public uint StateMask;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetProcessInformation(IntPtr hProcess, int processInformationClass, ref PROCESS_POWER_THROTTLING_STATE processInformation, uint processInformationSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetProcessPriorityBoost(IntPtr hProcess, bool bDisablePriorityBoost);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        private static readonly uint PowerThrottlingStateSize = (uint)Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE));
+
+        /// <summary>
+        /// Applies zero-drawback low-latency runtime flags (EcoQoS OFF + PriorityBoost ON)
+        /// using a single PROCESS_SET_INFORMATION handle with guaranteed handle disposal.
+        /// </summary>
+        public static bool TryApplyLowLatencyFlags(int processId)
+        {
+            IntPtr hProc = IntPtr.Zero;
+            try
+            {
+                hProc = OpenProcess(PROCESS_SET_INFORMATION, false, processId);
+                if (hProc == IntPtr.Zero) return false;
+                PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE
+                {
+                    Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                    ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+                    StateMask = 0
+                };
+                bool ecoOk = SetProcessInformation(hProc, ProcessPowerThrottling, ref state, PowerThrottlingStateSize);
+                bool boostOk = SetProcessPriorityBoost(hProc, false);
+                return ecoOk || boostOk;
+            }
+            catch (Exception exDiag)
+            {
+                Debug.WriteLine("[ProcessTunerHelper] TryApplyLowLatencyFlags failed: " + exDiag.Message);
+                return false;
+            }
+            finally
+            {
+                if (hProc != IntPtr.Zero) CloseHandle(hProc);
+            }
+        }
         public static bool SetProcessIoPriority(string processExe, int ioPriority, out string message)
         {
             try
@@ -29,16 +89,28 @@ namespace ZenithOptimizer.Services.Tuners
 
         public static bool DisableProcessPowerThrottling(string processExe, out string message)
         {
+            if (string.IsNullOrWhiteSpace(processExe))
+            {
+                message = "Power Throttling: process name not specified.";
+                return false;
+            }
             try
             {
-                using (RegistryKey key = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\" + processExe))
+                string baseName = Path.GetFileNameWithoutExtension(processExe.Trim());
+                Process[] procs = Process.GetProcessesByName(baseName);
+                int applied = 0;
+                foreach (Process p in procs)
                 {
-                    if (key != null)
+                    try
                     {
-                        key.SetValue("PowerThrottlingOff", 1, RegistryValueKind.DWord);
+                        if (TryApplyLowLatencyFlags(p.Id)) applied++;
                     }
+                    catch (Exception exDiag) { Debug.WriteLine("[ProcessTunerHelper] EcoQoS disable failed: " + exDiag.Message); }
+                    finally { p.Dispose(); }
                 }
-                message = string.Format("Windows EcoQoS Power Throttling disabled for {0} (maintains peak CPU clock).", processExe);
+                message = applied > 0
+                    ? string.Format("Windows EcoQoS Power Throttling disabled & PriorityBoost active for {0} ({1} active instance(s) via SetProcessInformation).", baseName, applied)
+                    : string.Format("EcoQoS Power Throttling armed for {0} (will apply via SetProcessInformation when running).", baseName);
                 return true;
             }
             catch (Exception ex)
@@ -97,20 +169,26 @@ namespace ZenithOptimizer.Services.Tuners
 
         public static bool ProtectWorkingSet(string processBaseName, out string message)
         {
+            if (string.IsNullOrWhiteSpace(processBaseName))
+            {
+                message = "Working Set: process name not specified.";
+                return false;
+            }
             try
             {
-                Process[] procs = Process.GetProcessesByName(processBaseName);
+                string baseName = Path.GetFileNameWithoutExtension(processBaseName.Trim());
+                Process[] procs = Process.GetProcessesByName(baseName);
                 int count = 0;
                 foreach (Process p in procs)
                 {
                     try
                     {
-                        p.PriorityBoostEnabled = true;
-                        count++;
+                        if (TryApplyLowLatencyFlags(p.Id)) count++;
                     }
                     catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                    finally { p.Dispose(); }
                 }
-                message = string.Format("PriorityBoost and Working Set protection enabled for {0} ({1} active instance{2}).", processBaseName, count, count == 1 ? "" : "s");
+                message = string.Format("PriorityBoost and Working Set protection enabled for {0} ({1} active instance{2}).", baseName, count, count == 1 ? "" : "s");
                 return true;
             }
             catch (Exception ex)

@@ -49,8 +49,8 @@ namespace ZenithOptimizer.Services.Tuners
                 if (!Directory.Exists(csDir)) Directory.CreateDirectory(csDir);
                 string mainFile = Path.Combine(csDir, "ClientAppSettings.json");
                 string json = File.Exists(mainFile) ? File.ReadAllText(mainFile) : "{\r\n}";
-                foreach (var kvp in flags) json = TunerHelper.UpdateJsonSetting(json, kvp.Key, kvp.Value);
-                File.WriteAllText(mainFile, json);
+                json = TunerHelper.UpdateJsonSettings(json, flags);
+                TunerHelper.WriteFileAtomic(mainFile, json);
 
                 string versions = Path.Combine(robloxDir, "Versions");
                 if (Directory.Exists(versions))
@@ -61,7 +61,7 @@ namespace ZenithOptimizer.Services.Tuners
                         {
                             string vCs = Path.Combine(dir, "ClientSettings");
                             if (!Directory.Exists(vCs)) Directory.CreateDirectory(vCs);
-                            File.WriteAllText(Path.Combine(vCs, "ClientAppSettings.json"), json);
+                            TunerHelper.WriteFileAtomic(Path.Combine(vCs, "ClientAppSettings.json"), json);
                         }
                         catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
                     }
@@ -285,7 +285,16 @@ namespace ZenithOptimizer.Services.Tuners
         {
             try
             {
-                foreach (Process p in Process.GetProcessesByName("RobloxPlayerBeta")) { try { p.PriorityClass = ProcessPriorityClass.High; } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); } }
+                foreach (Process p in Process.GetProcessesByName("RobloxPlayerBeta"))
+                {
+                    try
+                    {
+                        p.PriorityClass = ProcessPriorityClass.High;
+                        ProcessTunerHelper.TryApplyLowLatencyFlags(p.Id);
+                    }
+                    catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                    finally { p.Dispose(); }
+                }
                 message = "Roblox CPU process priority elevated to High.";
                 return true;
             }
@@ -371,12 +380,23 @@ namespace ZenithOptimizer.Services.Tuners
 
         public bool UnlockStorageHuntersRenderDistance(out string message)
         {
-            return SetFastFlags(FDict("FIntTerrainArraySliceSize", 64, "DFIntTextureCompositorLODModelOverride", 0), "Storage Hunters Draw Distance Unlocked! Maximum chunk visibility enabled.", out message);
+            return SetFastFlags(FDict(
+                "FIntRenderDistanceStuds", 100000,
+                "DFIntDebugFRMQualityLevelOverride", 1,
+                "DFIntDebugForceFoliageCutoffDistance", 100000,
+                "FIntTerrainArraySliceSize", 64,
+                "DFIntTextureCompositorLODModelOverride", 0),
+                "Storage Hunters Draw Distance Unlocked! Maximum chunk visibility enabled.", out message);
         }
 
         public bool RestoreRobloxRenderDistance(out string message)
         {
-            return SetFastFlags(FDict("FIntTerrainArraySliceSize", 16), "Roblox render distance restored to default.", out message);
+            return SetFastFlags(FDict(
+                "FIntRenderDistanceStuds", 5000,
+                "DFIntDebugFRMQualityLevelOverride", 0,
+                "DFIntDebugForceFoliageCutoffDistance", 250,
+                "FIntTerrainArraySliceSize", 16),
+                "Roblox render distance restored to default.", out message);
         }
 
         public bool IsStorageHuntersRenderDistanceUnlocked()

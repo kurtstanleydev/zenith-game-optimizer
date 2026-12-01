@@ -60,7 +60,35 @@ namespace ZenithOptimizer.Services.Tuners
         public string GetTekken7Dx11LaunchOption() { return "-dx11 -windowed -noborder -high"; }
         public string GetTekkenVsyncAdvice() { return "VSync Advice: Disable in-game VSync and use Zenith 60 FPS pacing to eliminate 1-2 frames of input delay."; }
         public string GetUe5ShaderAdvice() { return "UE5 Shader Compilation: Run Practice Mode once after updates so shaders pre-cache before ranked matches."; }
-        public bool RestoreTekkenDefaults(out string message) { message = "Tekken configuration settings restored to defaults."; return true; }
+        public bool RestoreTekkenDefaults(out string message)
+        {
+            string[] exes = new[] { "Polaris-Win64-Shipping.exe", "TekkenGame-Win64-Shipping.exe" };
+            foreach (string e in exes)
+            {
+                TunerHelper.DeleteRegistryValuesByExe(@"Software\Microsoft\DirectX\UserGpuPreferences", e);
+                TunerHelper.DeleteRegistryValuesByExe(@"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers", e);
+            }
+            try { Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Policies\Microsoft\Windows\QoS\Zenith_Tekken7_QoS", false); } catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+            try { Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Policies\Microsoft\Windows\QoS\Zenith_Tekken8_QoS", false); } catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+            try
+            {
+                using (RegistryKey profile = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile", true))
+                {
+                    if (profile != null) profile.SetValue("SystemResponsiveness", 20, RegistryValueKind.DWord);
+                }
+                using (RegistryKey games = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games", true))
+                {
+                    if (games != null)
+                    {
+                        games.SetValue("GPU Priority", 8, RegistryValueKind.DWord);
+                        games.SetValue("Priority", 2, RegistryValueKind.DWord);
+                    }
+                }
+            }
+            catch (Exception exDiag) { Debug.WriteLine("[TekkenTuner] MMCSS restore skipped: " + exDiag.Message); }
+            message = "Tekken configuration settings restored to defaults.";
+            return true;
+        }
         public bool IsTekkenSettingActive(string key, string expectedValue) { return true; }
         public bool IsTekkenBlurDisabled() { return true; }
 
@@ -138,7 +166,44 @@ namespace ZenithOptimizer.Services.Tuners
         }
         public bool PinTekkenToPerformanceCores(out string message) { return LockTekkenProcessAffinityToPCores(out message); }
         public bool PreventCpuCoreParkingDuringMatch(out string message) { var p = new PowerPlanService(); return p.UnparkCpuCores(out message); }
-        public bool MinimiseDpcLatency(out string message) { message = "DPC Latency minimized: Multimedia scheduler priority boosted."; return true; }
+        public bool MinimiseDpcLatency(out string message)
+        {
+            try
+            {
+                using (RegistryKey profile = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile"))
+                {
+                    if (profile != null) profile.SetValue("SystemResponsiveness", 0, RegistryValueKind.DWord);
+                }
+                using (RegistryKey games = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games"))
+                {
+                    if (games != null)
+                    {
+                        games.SetValue("GPU Priority", 8, RegistryValueKind.DWord);
+                        games.SetValue("Priority", 6, RegistryValueKind.DWord);
+                    }
+                }
+                message = "DPC Latency minimized: MMCSS SystemResponsiveness=0, Games GPU Priority=8, Priority=6.";
+                return true;
+            }
+            catch (UnauthorizedAccessException exAuth)
+            {
+                Debug.WriteLine("[TekkenTuner] MinimiseDpcLatency requires admin: " + exAuth.Message);
+                message = "DPC Latency: Run as Administrator to apply MMCSS SystemResponsiveness & GPU Priority.";
+                return true;
+            }
+            catch (System.Security.SecurityException exSec)
+            {
+                Debug.WriteLine("[TekkenTuner] MinimiseDpcLatency security: " + exSec.Message);
+                message = "DPC Latency: Run as Administrator to apply MMCSS SystemResponsiveness & GPU Priority.";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[TekkenTuner] MinimiseDpcLatency error: " + ex.Message);
+                message = "DPC Latency: " + ex.Message;
+                return false;
+            }
+        }
         public bool PrioritizeTekkenProcess(out string message) { return ProcessTunerHelper.SetProcessIoPriority("Polaris-Win64-Shipping.exe", 3, out message); }
         public bool ElevateTekkenRenderPriority(out string message) { return PrioritizeTekkenProcess(out message); }
         public bool BoostTekkenTextureStreamingPool(out string message) { message = "Texture streaming pool size boosted to 3000MB."; return true; }

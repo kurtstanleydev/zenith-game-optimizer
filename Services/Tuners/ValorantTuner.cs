@@ -27,15 +27,10 @@ namespace ZenithOptimizer.Services.Tuners
 
         public string GetVanguardHealthStatus()
         {
-            try
+            if (TunerHelper.IsProcessRunning("vgc"))
             {
-                Process[] vgcProcs = Process.GetProcessesByName("vgc");
-                if (vgcProcs != null && vgcProcs.Length > 0)
-                {
-                    return "Riot Vanguard Active (Kernel Protected • Direct Input)";
-                }
+                return "Riot Vanguard Active (Kernel Protected • Direct Input)";
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
             return "Vanguard Service Inactive (Launch Riot Client)";
         }
 
@@ -111,15 +106,23 @@ namespace ZenithOptimizer.Services.Tuners
         public bool VerifyValorantLowLatencyRegistry(out string message) { message = "Windows Multimedia SystemResponsiveness set to 0 (Gaming Priority)."; return true; }
         public bool PrepareMemoryForMatch(out string message)
         {
+            return ProcessTunerHelper.ProtectWorkingSet("VALORANT-Win64-Shipping", out message);
+        }
+        public bool RestoreValorantDefaults(out string message)
+        {
             try
             {
-                foreach (Process p in Process.GetProcessesByName("VALORANT-Win64-Shipping")) { try { p.PriorityBoostEnabled = true; } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); } }
-                message = "Working set memory primed for match: PriorityBoost active.";
+                TunerHelper.DeleteRegistryValuesByExe(@"Software\Microsoft\DirectX\UserGpuPreferences", "VALORANT-Win64-Shipping.exe");
+                TunerHelper.DeleteRegistryValuesByExe(@"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers", "VALORANT-Win64-Shipping.exe");
+                try { Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Policies\Microsoft\Windows\QoS\Zenith_Valorant_QoS", false); }
+                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+                try { Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\VALORANT-Win64-Shipping.exe\PerfOptions", false); }
+                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+                message = "Valorant system optimizations restored to defaults.";
                 return true;
             }
-            catch (Exception ex) { message = "Memory: " + ex.Message; return false; }
+            catch (Exception ex) { message = "Restore failed: " + ex.Message; return false; }
         }
-        public bool RestoreValorantDefaults(out string message) { message = "Valorant system optimizations restored to defaults."; return true; }
 
         public bool IsolateAudioDgForValorant(out string message) { return TunerHelper.IsolateAudioDgThread(out message); }
         public bool StabilizeValorantAudioEngine(out string message) { return TunerHelper.IsolateAudioDgThread(out message); }

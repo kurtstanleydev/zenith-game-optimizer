@@ -19,7 +19,7 @@ namespace ZenithOptimizer.Services.Tuners
                 long cleaned = TunerHelper.CleanFolderFiles(logsDir) + TunerHelper.CleanFolderFiles(tempDir);
                 freedBytes = cleaned;
                 double mb = Math.Round((double)cleaned / (1024 * 1024), 1);
-                message = string.Format("Cleaned {0} MB of temporary Roblox log and asset cache files.", mb > 0 ? mb.ToString() : "1.0+");
+                message = string.Format("Cleaned {0:0.0} MB of temporary Roblox log and asset cache files.", mb);
                 return true;
             }
             catch (Exception ex)
@@ -39,7 +39,7 @@ namespace ZenithOptimizer.Services.Tuners
                 {
                     string content = File.ReadAllText(analyticsFile);
                     content = Regex.Replace(content, @"<bool name=""bSendAnalytics"">true</bool>", @"<bool name=""bSendAnalytics"">false</bool>");
-                    File.WriteAllText(analyticsFile, content);
+                    TunerHelper.WriteFileAtomic(analyticsFile, content);
                     message = "Roblox background diagnostic telemetry disabled (saves background bandwidth).";
                     return true;
                 }
@@ -88,7 +88,7 @@ namespace ZenithOptimizer.Services.Tuners
                     }
                 }
                 double mb = Math.Round((double)freedBytes / (1024 * 1024), 1);
-                message = string.Format("Cleaned {0} MB of Roblox crash dumps and minidumps.", mb > 0 ? mb.ToString() : "1.0+");
+                message = string.Format("Cleaned {0:0.0} MB of Roblox crash dumps and minidumps.", mb);
                 return true;
             }
             catch (Exception ex)
@@ -105,7 +105,9 @@ namespace ZenithOptimizer.Services.Tuners
             {
                 foreach (var p in Process.GetProcessesByName("RobloxPlayerBeta"))
                 {
-                    try { p.Kill(); killed++; } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                    try { p.Kill(); killed++; }
+                    catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                    finally { p.Dispose(); }
                 }
                 message = killed > 0 ? string.Format("Terminated {0} hanging background Roblox process(es).", killed) : "No stuck Roblox background processes found.";
                 return true;
@@ -176,7 +178,7 @@ namespace ZenithOptimizer.Services.Tuners
                 string httpDir = Path.Combine(Path.GetTempPath(), @"Roblox\http");
                 freedBytes = TunerHelper.CleanFolderFiles(httpDir);
                 double mb = Math.Round((double)freedBytes / (1024 * 1024), 1);
-                message = string.Format("Cleaned {0} MB of cached Roblox models, audio, and textures.", mb > 0 ? mb.ToString() : "10+");
+                message = string.Format("Cleaned {0:0.0} MB of cached Roblox models, audio, and textures.", mb);
                 return true;
             }
             catch (Exception ex)
@@ -198,13 +200,12 @@ namespace ZenithOptimizer.Services.Tuners
 
         public bool ApplyRobloxUltraPotatoPreset(out string message)
         {
-            string sMsg, tMsg, wMsg, pMsg;
-            DisableRobloxShadows(out sMsg);
-            SetRobloxTextureQuality(1, out tMsg);
-            DisableWaterReflections(out wMsg);
-            DisablePostProcessingBlur(out pMsg);
-            message = "Roblox Ultra-Potato Mode Engaged: Shadows OFF, Textures 1/4 Res, Water Flat, PostFX Blur OFF.";
-            return true;
+            return SetFastFlags(FDict(
+                "FIntRenderShadowIntensity", 0,
+                "DFFlagTextureQualityOverrideEnabled", true,
+                "FFlagDebugDisableWaterReflection", true,
+                "FFlagDisablePostFx", true),
+                "Roblox Ultra-Potato Mode Engaged: Shadows OFF, Textures 1/4 Res, Water Flat, PostFX Blur OFF.", out message);
         }
     }
 }

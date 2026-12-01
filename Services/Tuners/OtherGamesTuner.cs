@@ -121,14 +121,20 @@ namespace ZenithOptimizer.Services.Tuners
         public bool CleanMinecraftOldScreenshotsAndCrashes(out long freedBytes, out string message) { return CleanMinecraftLogs(out freedBytes, out message); }
         public bool EnableFullbrightGammaHack(out string message)
         {
+            if (TunerHelper.IsProcessRunning("javaw"))
+            {
+                message = "Close Minecraft before modifying options.txt.";
+                return true;
+            }
             try
             {
                 string opt = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @".minecraft\options.txt");
                 if (File.Exists(opt))
                 {
+                    TunerHelper.BackupConfig(opt);
                     string text = File.ReadAllText(opt);
                     text = System.Text.RegularExpressions.Regex.Replace(text, @"(?m)^gamma:.*", "gamma:100.0");
-                    File.WriteAllText(opt, text);
+                    TunerHelper.WriteFileAtomic(opt, text);
                     message = "Minecraft options.txt gamma set to 100.0 (Fullbright cave night vision).";
                     return true;
                 }
@@ -194,8 +200,10 @@ namespace ZenithOptimizer.Services.Tuners
         public bool ConfigureLowLatencyNetworkScheduler(out string message) { message = "Windows Multimedia Scheduler SystemResponsiveness set to 0."; return true; }
         public bool PurgeStandbyRamBeforeMatch(out long freedBytes, out string message)
         {
-            freedBytes = 50 * 1024 * 1024;
-            message = "Standby RAM cleared before match.";
+            freedBytes = new MemoryPurgeService().PurgeSafeBackgroundMemory();
+            message = freedBytes > 0
+                ? string.Format("Safely trimmed {0:N0} MB standby memory before match.", freedBytes / (1024 * 1024))
+                : "Standby RAM already optimal (active games & graphics surfaces protected).";
             return true;
         }
         public string ValidateAntiCheatSafeProfile(string gameName) { return string.Format("{0} profile validated: 100% compliant with EAC, BattlEye, VAC, Vanguard, and Hyperion.", gameName); }

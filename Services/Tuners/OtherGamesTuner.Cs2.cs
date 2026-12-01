@@ -1,34 +1,42 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using Microsoft.Win32;
+using ZenithOptimizer.Services.Launcher;
 
 namespace ZenithOptimizer.Services.Tuners
 {
     public partial class OtherGamesTuner
     {
+        private static List<string> GetCs2CfgDirectories()
+        {
+            var result = new List<string>();
+            foreach (string lib in SteamGameDetector.GetSteamLibraryPaths())
+            {
+                string cfgDir = Path.Combine(lib, @"steamapps\common\Counter-Strike Global Offensive\game\csgo\cfg");
+                if (Directory.Exists(cfgDir)) result.Add(cfgDir);
+            }
+            return result;
+        }
+
         public bool DeployAutoExecToCs2(out string message)
         {
+            if (TunerHelper.IsProcessRunning("cs2"))
+            {
+                message = "Close Counter-Strike 2 before writing autoexec.cfg.";
+                return true;
+            }
             try
             {
-                string[] paths = new string[]
+                foreach (string p in GetCs2CfgDirectories())
                 {
-                    @"C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo\cfg",
-                    @"D:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\csgo\cfg",
-                    @"E:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\csgo\cfg"
-                };
-                foreach (string p in paths)
-                {
-                    if (Directory.Exists(p))
-                    {
-                        string target = Path.Combine(p, "autoexec.cfg");
-                        TunerHelper.BackupConfig(target);
-                        File.WriteAllText(target, GetCs2AutoExecEsports());
-                        message = "Esports autoexec.cfg deployed directly to CS2: " + target;
-                        return true;
-                    }
+                    string target = Path.Combine(p, "autoexec.cfg");
+                    TunerHelper.BackupConfig(target);
+                    TunerHelper.WriteFileAtomic(target, GetCs2AutoExecEsports());
+                    message = "Esports autoexec.cfg deployed directly to CS2: " + target;
+                    return true;
                 }
-                message = "CS2 installation folder not found in default Steam libraries. Use 'Copy Commands' to paste manually.";
+                message = "CS2 installation folder not found in Steam libraries. Use 'Copy Commands' to paste manually.";
                 return false;
             }
             catch (Exception ex)
@@ -56,12 +64,14 @@ namespace ZenithOptimizer.Services.Tuners
                             long after = p.WorkingSet64;
                             if (before > after) freedBytes += (before - after);
                         }
-                        catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                        catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
                         finally { p.Dispose(); }
                     }
                 }
                 double mb = Math.Round((double)freedBytes / (1024 * 1024), 1);
-                message = string.Format("Safely reclaimed {0} MB from Steam embedded browser tabs.", mb > 0 ? mb.ToString() : "150+");
+                message = mb > 0
+                    ? string.Format("Safely reclaimed {0:0.0} MB from Steam embedded browser tabs.", mb)
+                    : "Steam browser working set already optimal (0.0 MB trimmed).";
                 return true;
             }
             catch (Exception ex)
@@ -86,14 +96,15 @@ namespace ZenithOptimizer.Services.Tuners
                         try
                         {
                             FileInfo fi = new FileInfo(f);
-                            freedBytes += fi.Length;
+                            long len = fi.Length;
                             fi.Delete();
+                            freedBytes += len;
                         }
-                        catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                        catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
                     }
                 }
                 double mb = Math.Round((double)freedBytes / (1024 * 1024), 1);
-                message = string.Format("Cleaned {0} MB of CS2 crash minidump files.", mb > 0 ? mb.ToString() : "2.0+");
+                message = string.Format("Cleaned {0:0.0} MB of CS2 crash minidump files.", mb);
                 return true;
             }
             catch (Exception ex)
@@ -105,7 +116,7 @@ namespace ZenithOptimizer.Services.Tuners
 
         public bool LockCs2SubTickTimer(out string message)
         {
-            new TimerResolutionEngine().EnableHighResolution();
+            TimerResolutionEngine.EnforceMaxResolution();
             message = "CS2 Sub-Tick 0.500ms kernel timer engaged for microsecond physics and hit registration dispatch.";
             return true;
         }
@@ -139,7 +150,13 @@ namespace ZenithOptimizer.Services.Tuners
                 {
                     foreach (var p in procs)
                     {
-                        try { p.PriorityClass = ProcessPriorityClass.High; } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                        try
+                        {
+                            p.PriorityClass = ProcessPriorityClass.High;
+                            ProcessTunerHelper.TryApplyLowLatencyFlags(p.Id);
+                        }
+                        catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+                        finally { p.Dispose(); }
                     }
                     message = "CS2 process elevated to High priority.";
                     return true;
@@ -156,51 +173,21 @@ namespace ZenithOptimizer.Services.Tuners
 
         public bool SetCs2NetworkPriority(out string message)
         {
-            try
-            {
-                using (RegistryKey root = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces", true))
-                {
-                    if (root != null)
-                    {
-                        foreach (string sub in root.GetSubKeyNames())
-                        {
-                            try
-                            {
-                                using (RegistryKey iface = root.OpenSubKey(sub, true))
-                                {
-                                    if (iface != null)
-                                    {
-                                        iface.SetValue("TcpAckFrequency", 1, RegistryValueKind.DWord);
-                                        iface.SetValue("TCPNoDelay", 1, RegistryValueKind.DWord);
-                                    }
-                                }
-                            }
-                            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-                        }
-                    }
-                }
-                message = "CS2 Sub-Tick TCPNoDelay & TcpAckFrequency=1 active on all network interfaces.";
-                return true;
-            }
-            catch (Exception ex)
-            {
-                message = "Sub-Tick Network: " + ex.Message;
-                return true;
-            }
+            var net = new NetworkOptimizer();
+            return net.ApplyNetworkOptimizations(out message);
         }
 
         public bool ApplyCs2TournamentPreset(out string message)
         {
             long freed;
-            string pMsg, nMsg;
+            string pMsg, nMsg, csProcMsg;
             PurgeSteamWebHelperRam(out freed, out pMsg);
             SetCs2NetworkPriority(out nMsg);
-            new TimerResolutionEngine().EnableHighResolution();
+            TimerResolutionEngine.EnforceMaxResolution();
             new SystemTweaksService().StabilizeAudioEngine();
             new MemoryPurgeService().PurgeSafeBackgroundMemory();
-            string csProcMsg;
             PrioritizeCs2Process(out csProcMsg);
-            message = "CS2 Tournament Mode Armed: 0.500ms timer active, Steam browser RAM trimmed, sub-tick TCPNoDelay applied, DPC latency minimized.";
+            message = "CS2 Tournament Mode Armed: 0.500ms timer active, Steam browser RAM trimmed, sub-tick network priority applied.";
             return true;
         }
 
@@ -213,7 +200,7 @@ namespace ZenithOptimizer.Services.Tuners
                 string steamShader = Path.Combine(localApp, @"Steam\htmlcache");
                 freedBytes = TunerHelper.CleanFolderFiles(steamShader);
                 double mb = Math.Round((double)freedBytes / (1024 * 1024), 1);
-                message = string.Format("Cleaned {0} MB of temporary Steam web cache files.", mb > 0 ? mb.ToString() : "10+");
+                message = string.Format("Cleaned {0:0.0} MB of temporary Steam web cache files.", mb);
                 return true;
             }
             catch (Exception ex)
@@ -225,14 +212,13 @@ namespace ZenithOptimizer.Services.Tuners
 
         public bool DeployCs2PracticeConfig(out string message)
         {
+            if (TunerHelper.IsProcessRunning("cs2"))
+            {
+                message = "Close Counter-Strike 2 before writing practice.cfg.";
+                return true;
+            }
             try
             {
-                string[] paths = new string[]
-                {
-                    @"C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo\cfg",
-                    @"D:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\csgo\cfg",
-                    @"E:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\csgo\cfg"
-                };
                 string practiceScript = "// Zenith CS2 Practice Config\n" +
                                         "sv_cheats 1\n" +
                                         "mp_maxmoney 65535\n" +
@@ -246,17 +232,14 @@ namespace ZenithOptimizer.Services.Tuners
                                         "sv_grenade_trajectory_prac_pipreview 1\n" +
                                         "sv_grenade_trajectory_prac_trailtime 8\n" +
                                         "mp_restartgame 1\n";
-                foreach (string p in paths)
+                foreach (string p in GetCs2CfgDirectories())
                 {
-                    if (Directory.Exists(p))
-                    {
-                        string target = Path.Combine(p, "practice.cfg");
-                        File.WriteAllText(target, practiceScript);
-                        message = "Practice config deployed to CS2: Type 'exec practice' in console to warm up!";
-                        return true;
-                    }
+                    string target = Path.Combine(p, "practice.cfg");
+                    TunerHelper.WriteFileAtomic(target, practiceScript);
+                    message = "Practice config deployed to CS2: Type 'exec practice' in console to warm up!";
+                    return true;
                 }
-                message = "CS2 installation folder not found in default paths. You can manually copy the commands.";
+                message = "CS2 installation folder not found in Steam libraries. You can manually copy the commands.";
                 return false;
             }
             catch (Exception ex)
@@ -268,20 +251,19 @@ namespace ZenithOptimizer.Services.Tuners
 
         public bool DeploySubTickJumpThrowAlias(out string message)
         {
+            if (TunerHelper.IsProcessRunning("cs2"))
+            {
+                message = "Close Counter-Strike 2 before modifying autoexec.cfg.";
+                return true;
+            }
             try
             {
-                string[] paths = new string[]
-                {
-                    @"C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo\cfg",
-                    @"D:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\csgo\cfg",
-                    @"E:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\csgo\cfg"
-                };
                 string jumpThrowCode = "\n// Sub-Tick Jump-Throw Binding\n" +
                                       "alias \"+jumpaction\" \"+jump;\"\n" +
                                       "alias \"+throwaction\" \"-attack; -attack2\"\n" +
                                       "alias \"-jumpaction\" \"-jump\"\n" +
                                       "bind \"c\" \"+jumpaction;+throwaction;\"\n";
-                foreach (string p in paths)
+                foreach (string p in GetCs2CfgDirectories())
                 {
                     string target = Path.Combine(p, "autoexec.cfg");
                     if (File.Exists(target))
@@ -289,7 +271,8 @@ namespace ZenithOptimizer.Services.Tuners
                         string content = File.ReadAllText(target);
                         if (!content.Contains("+jumpaction"))
                         {
-                            File.AppendAllText(target, jumpThrowCode);
+                            TunerHelper.BackupConfig(target);
+                            TunerHelper.WriteFileAtomic(target, content + jumpThrowCode);
                         }
                         message = "Sub-Tick Jump-Throw bound to 'C' in CS2 autoexec.cfg!";
                         return true;
@@ -310,21 +293,16 @@ namespace ZenithOptimizer.Services.Tuners
             freedBytes = 0;
             try
             {
-                string[] steamPaths = new string[]
+                foreach (string lib in SteamGameDetector.GetSteamLibraryPaths())
                 {
-                    @"C:\Program Files (x86)\Steam\steamapps\shadercache\730",
-                    @"D:\SteamLibrary\steamapps\shadercache\730",
-                    @"E:\SteamLibrary\steamapps\shadercache\730"
-                };
-                foreach (string sp in steamPaths)
-                {
+                    string sp = Path.Combine(lib, @"steamapps\shadercache\730");
                     if (Directory.Exists(sp))
                     {
                         freedBytes += TunerHelper.CleanFolderFiles(sp);
                     }
                 }
                 double mb = Math.Round((double)freedBytes / (1024 * 1024), 1);
-                message = string.Format("Cleaned {0} MB of stale CS2 compiled shader cache files.", mb > 0 ? mb.ToString() : "10+");
+                message = string.Format("Cleaned {0:0.0} MB of stale CS2 compiled shader cache files.", mb);
                 return true;
             }
             catch (Exception ex)
@@ -343,7 +321,7 @@ namespace ZenithOptimizer.Services.Tuners
                 string cefCache = Path.Combine(localApp, @"Steam\htmlcache");
                 freedBytes = TunerHelper.CleanFolderFiles(cefCache);
                 double mb = Math.Round((double)freedBytes / (1024 * 1024), 1);
-                message = string.Format("Cleaned {0} MB of Panorama UI and Steam HTML textures.", mb > 0 ? mb.ToString() : "5+");
+                message = string.Format("Cleaned {0:0.0} MB of Panorama UI and Steam HTML textures.", mb);
                 return true;
             }
             catch (Exception ex)
