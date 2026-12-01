@@ -11,31 +11,15 @@ namespace ZenithOptimizer.Services
     public partial class ProcessMonitorService
     {
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
         [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetSystemTimes(
-            out System.Runtime.InteropServices.ComTypes.FILETIME idleTime,
-            out System.Runtime.InteropServices.ComTypes.FILETIME kernelTime,
-            out System.Runtime.InteropServices.ComTypes.FILETIME userTime);
-
-        [DllImport("user32.dll")]
-        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        private static extern bool IsWindowVisible(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern int GetWindowTextLength(IntPtr hWnd);
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
+        private static extern bool GetSystemTimes(out System.Runtime.InteropServices.ComTypes.FILETIME idleTime, out System.Runtime.InteropServices.ComTypes.FILETIME kernelTime, out System.Runtime.InteropServices.ComTypes.FILETIME userTime);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", SetLastError = true)] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
         private const uint GW_OWNER = 4;
 
         private struct CompiledProcName
@@ -67,7 +51,13 @@ namespace ZenithOptimizer.Services
         private double _smoothedRamPercent = 0.0;
 
         private string _cachedPowerPlan = null;
+        private bool _cachedHags = false;
+        private bool _cachedGameMode = false;
+        private bool _cachedGameDvr = false;
         private int _telemetryTickCount = 0;
+        private uint _lastFgPid = 0;
+        private int _idleScanTick = 0;
+        private readonly SystemTelemetry _reusableTelemetry = new SystemTelemetry();
 
         // Cached process-name (with and without .exe) -> GameProfile map for zero-allocation O(1) scans
         private readonly Dictionary<string, GameProfile> _profileLookup = new Dictionary<string, GameProfile>(StringComparer.OrdinalIgnoreCase);
@@ -228,6 +218,27 @@ namespace ZenithOptimizer.Services
             EnsureProfileLookupCurrent();
             if (_compiledProfiles.Count == 0) return false;
 
+            // Fast path (~0.005-0.03ms): inspect foreground window PID first and skip full kernel snapshot on unchanged idle ticks
+            IntPtr fgWnd = GetForegroundWindow();
+            if (fgWnd != IntPtr.Zero)
+            {
+                uint fgPid;
+                GetWindowThreadProcessId(fgWnd, out fgPid);
+                if (fgPid > 4 && fgPid != _lastFgPid)
+                {
+                    _lastFgPid = fgPid;
+                    string fgName = MemoryPurgeService.QueryProcessNameByPid(fgPid);
+                    GameProfile fgHit;
+                    if (!string.IsNullOrEmpty(fgName) && _profileLookup.TryGetValue(fgName, out fgHit) && TryOpenLiveProcess(fgPid, out matchedProcess))
+                    {
+                        matchedProfile = fgHit;
+                        return true;
+                    }
+                }
+            }
+            int scanTick = _idleScanTick++;
+            if (scanTick > 0 && (scanTick % 8) != 0) return false;
+
             GameProfile found;
             uint matchedPid;
             if (TryFindMatchingProfileFast(null, out found, out matchedPid) && found != null && TryOpenLiveProcess(matchedPid, out matchedProcess))
@@ -297,7 +308,7 @@ namespace ZenithOptimizer.Services
             var handler = TelemetryUpdated;
             if (handler == null) return;
 
-            var telem = new SystemTelemetry();
+            SystemTelemetry telem = _reusableTelemetry;
             telem.CpuUsagePercent = cpuUsage;
             telem.CpuName = _systemTweaks.GetCpuName();
             telem.GpuName = _systemTweaks.GetGpuName();
@@ -325,16 +336,17 @@ namespace ZenithOptimizer.Services
             telem.CurrentTimerResolutionMs = _timerEngine.GetCurrentResolutionMs();
 
             _telemetryTickCount++;
-            string cachedPlan = _cachedPowerPlan;
-            if (cachedPlan == null || _telemetryTickCount % 6 == 0)
+            if (_cachedPowerPlan == null || _telemetryTickCount % 6 == 0)
             {
-                cachedPlan = _powerService.GetActiveSchemeName();
-                _cachedPowerPlan = cachedPlan;
+                _cachedPowerPlan = _powerService.GetActiveSchemeName();
+                _cachedHags = _systemTweaks.GetHagsStatus().IndexOf("Active", StringComparison.OrdinalIgnoreCase) >= 0;
+                _cachedGameMode = _systemTweaks.IsWindowsGameModeEnabled();
+                _cachedGameDvr = _systemTweaks.IsGameDvrDisabled();
             }
-            telem.ActivePowerPlanName = cachedPlan;
-            telem.IsHagsActive = _systemTweaks.GetHagsStatus().IndexOf("Active", StringComparison.OrdinalIgnoreCase) >= 0;
-            telem.IsGameModeActive = _systemTweaks.IsWindowsGameModeEnabled();
-            telem.IsGameDvrDisabled = _systemTweaks.IsGameDvrDisabled();
+            telem.ActivePowerPlanName = _cachedPowerPlan;
+            telem.IsHagsActive = _cachedHags;
+            telem.IsGameModeActive = _cachedGameMode;
+            telem.IsGameDvrDisabled = _cachedGameDvr;
 
             GameProfile activeProfile;
             bool isPreArmed;
@@ -345,7 +357,7 @@ namespace ZenithOptimizer.Services
             handler(telem);
         }
 
-        public void TriggerTelemetryRefresh() { CollectTelemetry(); }
+        public void TriggerTelemetryRefresh() { _cachedPowerPlan = null; CollectTelemetry(); }
 
         private double GetCpuUsageFast()
         {

@@ -9,9 +9,17 @@ namespace ZenithOptimizer.Services
     {
         private const uint PROCESS_SET_INFORMATION = 0x0200;
         private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        private const int ProcessMemoryPriorityClass = 0;
+        private const uint MEMORY_PRIORITY_NORMAL = 5;
         private const int ProcessPowerThrottlingClass = 4;
         private const uint PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1;
         private const uint PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MEMORY_PRIORITY_INFORMATION
+        {
+            public uint MemoryPriority;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct PROCESS_POWER_THROTTLING_STATE
@@ -23,24 +31,21 @@ namespace ZenithOptimizer.Services
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
-
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
-
         [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool SetProcessInformation(
-            IntPtr hProcess,
-            int processInformationClass,
-            ref PROCESS_POWER_THROTTLING_STATE processInformation,
-            uint processInformationSize);
-
+        private static extern bool SetProcessInformation(IntPtr hProcess, int processInformationClass, ref PROCESS_POWER_THROTTLING_STATE processInformation, uint processInformationSize);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetProcessInformation(IntPtr hProcess, int processInformationClass, ref MEMORY_PRIORITY_INFORMATION processInformation, uint processInformationSize);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetProcessInformation(IntPtr hProcess, int processInformationClass, ref MEMORY_PRIORITY_INFORMATION processInformation, uint processInformationSize);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetProcessPriorityBoost(IntPtr hProcess, bool bDisablePriorityBoost);
-
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetProcessPriorityBoost(IntPtr hProcess, out bool pDisablePriorityBoost);
 
         private static readonly uint PowerThrottlingStateSize = (uint)Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE));
+        private static readonly uint MemoryPriorityInfoSize = (uint)Marshal.SizeOf(typeof(MEMORY_PRIORITY_INFORMATION));
 
         private struct ThrottledProcessState
         {
@@ -52,6 +57,7 @@ namespace ZenithOptimizer.Services
         private readonly Dictionary<int, ProcessPriorityClass> _originalPriorities = new Dictionary<int, ProcessPriorityClass>();
         private readonly Dictionary<int, IntPtr> _originalAffinities = new Dictionary<int, IntPtr>();
         private readonly Dictionary<int, bool> _originalPriorityBoostDisabled = new Dictionary<int, bool>();
+        private readonly Dictionary<int, uint> _originalMemoryPriorities = new Dictionary<int, uint>();
         private readonly HashSet<int> _powerThrottlingDisabledPids = new HashSet<int>();
         private readonly Dictionary<int, ThrottledProcessState> _throttledProcesses = new Dictionary<int, ThrottledProcessState>();
         private readonly List<KeyValuePair<int, string>> _matchedThrottleBuffer = new List<KeyValuePair<int, string>>(16);
@@ -200,10 +206,12 @@ namespace ZenithOptimizer.Services
                 bool throttleOk = false;
                 try
                 {
-                    PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE();
-                    state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
-                    state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
-                    state.StateMask = 0;
+                    var state = new PROCESS_POWER_THROTTLING_STATE
+                    {
+                        Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                        ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+                        StateMask = 0
+                    };
                     throttleOk = SetProcessInformation(hProc, ProcessPowerThrottlingClass, ref state, PowerThrottlingStateSize);
                     if (throttleOk)
                     {
@@ -215,7 +223,28 @@ namespace ZenithOptimizer.Services
                     Debug.WriteLine("[PriorityAffinity] SetProcessInformation(PowerThrottling) error: " + exThrottle.Message);
                 }
 
-                return boostOk || throttleOk;
+                // Pin MEMORY_PRIORITY_NORMAL (5) so Windows Memory Manager keeps active game pages hot in RAM
+                bool memPrioOk = false;
+                try
+                {
+                    var origMem = new MEMORY_PRIORITY_INFORMATION();
+                    if (GetProcessInformation(hProc, ProcessMemoryPriorityClass, ref origMem, MemoryPriorityInfoSize))
+                    {
+                        lock (_stateLock)
+                        {
+                            if (!_originalMemoryPriorities.ContainsKey(pid))
+                                _originalMemoryPriorities[pid] = origMem.MemoryPriority;
+                        }
+                    }
+                    var memInfo = new MEMORY_PRIORITY_INFORMATION { MemoryPriority = MEMORY_PRIORITY_NORMAL };
+                    memPrioOk = SetProcessInformation(hProc, ProcessMemoryPriorityClass, ref memInfo, MemoryPriorityInfoSize);
+                }
+                catch (Exception exMem)
+                {
+                    Debug.WriteLine("[PriorityAffinity] SetProcessInformation(MemoryPriority) error: " + exMem.Message);
+                }
+
+                return boostOk || throttleOk || memPrioOk;
             }
             catch (Exception exDiag)
             {
@@ -228,9 +257,10 @@ namespace ZenithOptimizer.Services
             }
         }
 
-        private void RestorePowerAndPriorityBoost(int pid, bool hasBoostOrig, bool origDisableBoost, bool hadThrottleDisabled)
+        private void RestorePowerAndPriorityBoost(int pid, bool hasBoostOrig, bool origDisableBoost, bool hadThrottleDisabled, bool hasMemOrig, uint origMemPrio)
         {
-            if (pid <= 4 || (!hasBoostOrig && !hadThrottleDisabled)) return;
+            bool restoreMem = hasMemOrig && origMemPrio > 0 && origMemPrio != MEMORY_PRIORITY_NORMAL;
+            if (pid <= 4 || (!hasBoostOrig && !hadThrottleDisabled && !restoreMem)) return;
 
             IntPtr hProc = IntPtr.Zero;
             try
@@ -238,35 +268,30 @@ namespace ZenithOptimizer.Services
                 hProc = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid);
                 if (hProc == IntPtr.Zero) return;
 
-                if (hasBoostOrig)
-                {
-                    SetProcessPriorityBoost(hProc, origDisableBoost);
-                }
+                if (hasBoostOrig) SetProcessPriorityBoost(hProc, origDisableBoost);
 
                 if (hadThrottleDisabled)
                 {
                     try
                     {
-                        PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE();
-                        state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
-                        state.ControlMask = 0;
-                        state.StateMask = 0;
+                        var state = new PROCESS_POWER_THROTTLING_STATE { Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask = 0, StateMask = 0 };
                         SetProcessInformation(hProc, ProcessPowerThrottlingClass, ref state, PowerThrottlingStateSize);
                     }
-                    catch (Exception exThrottle)
+                    catch (Exception exThrottle) { Debug.WriteLine("[PriorityAffinity] Restore PowerThrottling error: " + exThrottle.Message); }
+                }
+
+                if (restoreMem)
+                {
+                    try
                     {
-                        Debug.WriteLine("[PriorityAffinity] Restore PowerThrottling error: " + exThrottle.Message);
+                        var memInfo = new MEMORY_PRIORITY_INFORMATION { MemoryPriority = origMemPrio };
+                        SetProcessInformation(hProc, ProcessMemoryPriorityClass, ref memInfo, MemoryPriorityInfoSize);
                     }
+                    catch (Exception exMem) { Debug.WriteLine("[PriorityAffinity] Restore MemoryPriority error: " + exMem.Message); }
                 }
             }
-            catch (Exception exDiag)
-            {
-                Debug.WriteLine("[PriorityAffinity] RestorePowerAndPriorityBoost error: " + exDiag.Message);
-            }
-            finally
-            {
-                if (hProc != IntPtr.Zero) CloseHandle(hProc);
-            }
+            catch (Exception exDiag) { Debug.WriteLine("[PriorityAffinity] RestorePowerAndPriorityBoost error: " + exDiag.Message); }
+            finally { if (hProc != IntPtr.Zero) CloseHandle(hProc); }
         }
 
         public void CleanupProcessState(int pid)
@@ -277,6 +302,7 @@ namespace ZenithOptimizer.Services
                 _originalPriorities.Remove(pid);
                 _originalAffinities.Remove(pid);
                 _originalPriorityBoostDisabled.Remove(pid);
+                _originalMemoryPriorities.Remove(pid);
                 _powerThrottlingDisabledPids.Remove(pid);
             }
         }
@@ -300,6 +326,8 @@ namespace ZenithOptimizer.Services
                 bool origDisableBoost;
                 bool hasBoostOrig;
                 bool hadThrottleDisabled;
+                uint origMemPrio;
+                bool hasMemOrig;
 
                 lock (_stateLock)
                 {
@@ -312,12 +340,15 @@ namespace ZenithOptimizer.Services
                     hasBoostOrig = _originalPriorityBoostDisabled.TryGetValue(pid, out origDisableBoost);
                     if (hasBoostOrig) _originalPriorityBoostDisabled.Remove(pid);
 
+                    hasMemOrig = _originalMemoryPriorities.TryGetValue(pid, out origMemPrio);
+                    if (hasMemOrig) _originalMemoryPriorities.Remove(pid);
+
                     hadThrottleDisabled = _powerThrottlingDisabledPids.Remove(pid);
                 }
 
                 if (hasExited) return;
 
-                RestorePowerAndPriorityBoost(pid, hasBoostOrig, origDisableBoost, hadThrottleDisabled);
+                RestorePowerAndPriorityBoost(pid, hasBoostOrig, origDisableBoost, hadThrottleDisabled, hasMemOrig, origMemPrio);
 
                 if (hasPriority)
                 {

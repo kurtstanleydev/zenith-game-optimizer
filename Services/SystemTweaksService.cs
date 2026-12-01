@@ -10,6 +10,7 @@ namespace ZenithOptimizer.Services
     {
         private const string GameConfigStoreKey = @"System\GameConfigStore";
         private const string GameDvrKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR";
+        private const string MmcssProfileKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
         private const string MmcssGamesKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
         private const string GameBarKey = @"Software\Microsoft\GameBar";
         private const string CpuRegistryKey = @"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
@@ -17,9 +18,12 @@ namespace ZenithOptimizer.Services
         private static readonly bool _isAdmin = ComputeIsAdministrator();
         private readonly object _mmcssLock = new object();
         private bool _hasMmcssSnapshot = false;
+        private bool _hasProfileSnapshot = false;
         private bool _mmcssApplied = false;
         private object _origGpuPriority, _origPriority, _origSchedulingCategory, _origSfioPriority;
         private RegistryValueKind _origGpuPriorityKind, _origPriorityKind, _origSchedulingCategoryKind, _origSfioPriorityKind;
+        private object _origSystemResponsiveness, _origNetworkThrottlingIndex;
+        private RegistryValueKind _origSystemResponsivenessKind, _origNetworkThrottlingIndexKind;
 
         private string _cachedCpuName = null;
         private string _cachedGpuName = null;
@@ -249,17 +253,11 @@ namespace ZenithOptimizer.Services
             {
                 using (RegistryKey key = Registry.LocalMachine.OpenSubKey(MmcssGamesKey))
                 {
-                    if (key != null)
-                    {
-                        object sched = key.GetValue("Scheduling Category");
-                        if (sched != null && sched.ToString().Equals("High", StringComparison.OrdinalIgnoreCase))
-                        {
-                            return true;
-                        }
-                    }
+                    object sched = (key != null) ? key.GetValue("Scheduling Category") : null;
+                    if (sched != null && sched.ToString().Equals("High", StringComparison.OrdinalIgnoreCase)) return true;
                 }
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
             return false;
         }
 
@@ -273,6 +271,40 @@ namespace ZenithOptimizer.Services
         {
             if (value != null) key.SetValue(name, value, kind);
             else key.DeleteValue(name, false);
+        }
+
+        private void ApplyMmcssSystemProfile(bool enable)
+        {
+            try
+            {
+                using (RegistryKey profileKey = Registry.LocalMachine.OpenSubKey(MmcssProfileKey, true))
+                {
+                    if (profileKey == null) return;
+                    if (enable)
+                    {
+                        if (!_hasProfileSnapshot)
+                        {
+                            SnapshotMmcssValue(profileKey, "SystemResponsiveness", out _origSystemResponsiveness, out _origSystemResponsivenessKind);
+                            SnapshotMmcssValue(profileKey, "NetworkThrottlingIndex", out _origNetworkThrottlingIndex, out _origNetworkThrottlingIndexKind);
+                            _hasProfileSnapshot = true;
+                        }
+                        profileKey.SetValue("SystemResponsiveness", 10, RegistryValueKind.DWord);
+                        profileKey.SetValue("NetworkThrottlingIndex", unchecked((int)0xFFFFFFFF), RegistryValueKind.DWord);
+                    }
+                    else if (_hasProfileSnapshot)
+                    {
+                        RestoreMmcssValue(profileKey, "SystemResponsiveness", _origSystemResponsiveness, _origSystemResponsivenessKind);
+                        RestoreMmcssValue(profileKey, "NetworkThrottlingIndex", _origNetworkThrottlingIndex, _origNetworkThrottlingIndexKind);
+                        _hasProfileSnapshot = false;
+                    }
+                    else
+                    {
+                        profileKey.SetValue("SystemResponsiveness", 20, RegistryValueKind.DWord);
+                        profileKey.SetValue("NetworkThrottlingIndex", 10, RegistryValueKind.DWord);
+                    }
+                }
+            }
+            catch (Exception ex) { Debug.WriteLine("[SystemTweaks] ApplyMmcssSystemProfile error: " + ex.Message); }
         }
 
         public bool SetMmcssGamingPriority(bool enable, out string message)
@@ -312,6 +344,7 @@ namespace ZenithOptimizer.Services
                                 key.SetValue("Priority", 6, RegistryValueKind.DWord);
                                 key.SetValue("Scheduling Category", "High", RegistryValueKind.String);
                                 key.SetValue("SFIO Priority", "High", RegistryValueKind.String);
+                                ApplyMmcssSystemProfile(true);
                                 _mmcssApplied = true;
                                 message = "DirectX & GPU queue priority elevated to High (MMCSS Gaming).";
                             }
@@ -332,6 +365,7 @@ namespace ZenithOptimizer.Services
                                     key.SetValue("Scheduling Category", "Medium", RegistryValueKind.String);
                                     key.SetValue("SFIO Priority", "Normal", RegistryValueKind.String);
                                 }
+                                ApplyMmcssSystemProfile(false);
                                 _mmcssApplied = false;
                                 message = "MMCSS Gaming priority restored to standard defaults.";
                             }
@@ -442,19 +476,13 @@ namespace ZenithOptimizer.Services
             {
                 using (RegistryKey dg = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\DeviceGuard"))
                 {
-                    if (dg != null)
-                    {
-                        object vbs = dg.GetValue("EnableVirtualizationBasedSecurity");
-                        if (vbs is int && (int)vbs == 1) return true;
-                    }
+                    object vbs = (dg != null) ? dg.GetValue("EnableVirtualizationBasedSecurity") : null;
+                    if (vbs is int && (int)vbs == 1) return true;
                 }
                 using (RegistryKey hvci = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity"))
                 {
-                    if (hvci != null)
-                    {
-                        object en = hvci.GetValue("Enabled");
-                        if (en is int && (int)en == 1) return true;
-                    }
+                    object en = (hvci != null) ? hvci.GetValue("Enabled") : null;
+                    if (en is int && (int)en == 1) return true;
                 }
             }
             catch (Exception exDiag) { Debug.WriteLine("[SystemTweaks] VBS/HVCI check: " + exDiag.Message); }

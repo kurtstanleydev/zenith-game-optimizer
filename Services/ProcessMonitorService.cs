@@ -238,6 +238,9 @@ namespace ZenithOptimizer.Services
 
             if (_settings != null && _settings.EnableAudioStabilization) _priorityEngine.RestoreAudioEnginePriority();
 
+            try { _powerService.Dispose(); }
+            catch (Exception ex) { Debug.WriteLine("[ProcessMonitor] Power service dispose error: " + ex.Message); }
+
             try { _timerEngine.Dispose(); }
             catch (Exception ex) { Debug.WriteLine("[ProcessMonitor] Timer engine dispose error: " + ex.Message); }
         }

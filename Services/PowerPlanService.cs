@@ -5,28 +5,38 @@ using System.Text;
 
 namespace ZenithOptimizer.Services
 {
-    public class PowerPlanService
+    public class PowerPlanService : IDisposable
     {
-        [DllImport("Powrprof.dll", SetLastError = true)]
-        private static extern uint PowerGetActiveScheme(IntPtr UserRootPowerKey, out IntPtr ActivePolicyGuid);
-        [DllImport("Powrprof.dll", SetLastError = true)]
-        private static extern uint PowerSetActiveScheme(IntPtr UserRootPowerKey, ref Guid SchemeGuid);
-        [DllImport("Powrprof.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern uint PowerReadFriendlyName(IntPtr RootPowerKey, ref Guid SchemeGuid, IntPtr SubGroupGuid, IntPtr SettingGuid, IntPtr Buffer, ref uint BufferSize);
-        [DllImport("Powrprof.dll", SetLastError = true)]
-        private static extern uint PowerReadACValueIndex(IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupGuid, ref Guid SettingGuid, out uint AcValueIndex);
-        [DllImport("Powrprof.dll", SetLastError = true)]
-        private static extern uint PowerReadDCValueIndex(IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupGuid, ref Guid SettingGuid, out uint DcValueIndex);
-        [DllImport("Powrprof.dll", SetLastError = true)]
-        private static extern uint PowerWriteACValueIndex(IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupGuid, ref Guid SettingGuid, uint AcValueIndex);
-        [DllImport("Powrprof.dll", SetLastError = true)]
-        private static extern uint PowerWriteDCValueIndex(IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupGuid, ref Guid SettingGuid, uint DcValueIndex);
-        [DllImport("Powrprof.dll", SetLastError = true)]
-        private static extern uint PowerSetActiveOverlayScheme(ref Guid OverlaySchemeGuid);
-        [DllImport("Powrprof.dll", SetLastError = true)]
-        private static extern uint PowerGetActualOverlayScheme(out Guid ActualOverlayGuid);
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern IntPtr LocalFree(IntPtr hMem);
+        private const uint POWER_REQUEST_CONTEXT_VERSION = 0;
+        private const uint POWER_REQUEST_CONTEXT_SIMPLE_STRING = 0x1;
+        private const int PowerRequestExecutionRequired = 3;
+        private static readonly IntPtr InvalidHandleValue = new IntPtr(-1);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct REASON_CONTEXT
+        {
+            public uint Version;
+            public uint Flags;
+            [MarshalAs(UnmanagedType.LPWStr)]
+            public string SimpleReasonString;
+            public ulong Pad1;
+            public IntPtr Pad2;
+        }
+
+        [DllImport("Powrprof.dll", SetLastError = true)] private static extern uint PowerGetActiveScheme(IntPtr UserRootPowerKey, out IntPtr ActivePolicyGuid);
+        [DllImport("Powrprof.dll", SetLastError = true)] private static extern uint PowerSetActiveScheme(IntPtr UserRootPowerKey, ref Guid SchemeGuid);
+        [DllImport("Powrprof.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern uint PowerReadFriendlyName(IntPtr RootPowerKey, ref Guid SchemeGuid, IntPtr SubGroupGuid, IntPtr SettingGuid, IntPtr Buffer, ref uint BufferSize);
+        [DllImport("Powrprof.dll", SetLastError = true)] private static extern uint PowerReadACValueIndex(IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupGuid, ref Guid SettingGuid, out uint AcValueIndex);
+        [DllImport("Powrprof.dll", SetLastError = true)] private static extern uint PowerReadDCValueIndex(IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupGuid, ref Guid SettingGuid, out uint DcValueIndex);
+        [DllImport("Powrprof.dll", SetLastError = true)] private static extern uint PowerWriteACValueIndex(IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupGuid, ref Guid SettingGuid, uint AcValueIndex);
+        [DllImport("Powrprof.dll", SetLastError = true)] private static extern uint PowerWriteDCValueIndex(IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupGuid, ref Guid SettingGuid, uint DcValueIndex);
+        [DllImport("Powrprof.dll", SetLastError = true)] private static extern uint PowerSetActiveOverlayScheme(ref Guid OverlaySchemeGuid);
+        [DllImport("Powrprof.dll", SetLastError = true)] private static extern uint PowerGetActualOverlayScheme(out Guid ActualOverlayGuid);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr LocalFree(IntPtr hMem);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern IntPtr PowerCreateRequest(ref REASON_CONTEXT context);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool PowerSetRequest(IntPtr powerRequest, int requestType);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool PowerClearRequest(IntPtr powerRequest, int requestType);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr hObject);
 
         private readonly object _powerLock = new object();
         private Guid _originalSchemeGuid = Guid.Empty;
@@ -34,6 +44,7 @@ namespace ZenithOptimizer.Services
         private bool _overlayChanged = false;
         private Guid _cachedSchemeGuid = Guid.Empty;
         private string _cachedSchemeName = null;
+        private IntPtr _powerRequestHandle = IntPtr.Zero;
         private volatile bool _isThermalGuardActive = false;
         private volatile bool _isInstantCooldownActive = false;
 
@@ -53,21 +64,11 @@ namespace ZenithOptimizer.Services
         private struct ProcessorSettingValue
         {
             public Guid SettingGuid;
-            public uint AcValue;
-            public uint DcValue;
-            public ProcessorSettingValue(Guid settingGuid, uint acValue, uint dcValue)
-            {
-                SettingGuid = settingGuid;
-                AcValue = acValue;
-                DcValue = dcValue;
-            }
+            public uint AcValue, DcValue;
+            public ProcessorSettingValue(Guid g, uint ac, uint dc) { SettingGuid = g; AcValue = ac; DcValue = dc; }
         }
 
-        private void ClearSchemeCache()
-        {
-            _cachedSchemeGuid = Guid.Empty;
-            _cachedSchemeName = null;
-        }
+        private void ClearSchemeCache() { _cachedSchemeGuid = Guid.Empty; _cachedSchemeName = null; }
 
         public string GetActiveSchemeName()
         {
@@ -78,34 +79,25 @@ namespace ZenithOptimizer.Services
                 if (current == Guid.Empty) return "Unknown";
                 lock (_powerLock)
                 {
-                    if (current == _cachedSchemeGuid && !string.IsNullOrEmpty(_cachedSchemeName))
-                        return _cachedSchemeName;
+                    if (current == _cachedSchemeGuid && !string.IsNullOrEmpty(_cachedSchemeName)) return _cachedSchemeName;
                 }
 
                 uint bufferSize = 0;
                 PowerReadFriendlyName(IntPtr.Zero, ref current, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, ref bufferSize);
-                if (bufferSize > 0 && bufferSize <= 4096)
+                if (bufferSize == 0 || bufferSize > 4096) return current == BalancedGuid ? "Balanced" : "Unknown";
+
+                IntPtr pName = Marshal.AllocHGlobal((int)bufferSize);
+                try
                 {
-                    IntPtr pName = Marshal.AllocHGlobal((int)bufferSize);
-                    try
-                    {
-                        if (PowerReadFriendlyName(IntPtr.Zero, ref current, IntPtr.Zero, IntPtr.Zero, pName, ref bufferSize) == 0)
-                        {
-                            string name = Marshal.PtrToStringUni(pName);
-                            if (!string.IsNullOrEmpty(name))
-                            {
-                                string trimmed = name.Trim();
-                                lock (_powerLock)
-                                {
-                                    _cachedSchemeGuid = current;
-                                    _cachedSchemeName = trimmed;
-                                }
-                                return trimmed;
-                            }
-                        }
-                    }
-                    finally { Marshal.FreeHGlobal(pName); }
+                    if (PowerReadFriendlyName(IntPtr.Zero, ref current, IntPtr.Zero, IntPtr.Zero, pName, ref bufferSize) != 0)
+                        return current == BalancedGuid ? "Balanced" : "Unknown";
+                    string name = Marshal.PtrToStringUni(pName);
+                    if (string.IsNullOrEmpty(name)) return current == BalancedGuid ? "Balanced" : "Unknown";
+                    string trimmed = name.Trim();
+                    lock (_powerLock) { _cachedSchemeGuid = current; _cachedSchemeName = trimmed; }
+                    return trimmed;
                 }
+                finally { Marshal.FreeHGlobal(pName); }
             }
             catch (Exception exDiag) { Debug.WriteLine("[PowerPlan] GetActiveSchemeName error: " + exDiag.Message); }
             return current == BalancedGuid ? "Balanced" : "Unknown";
@@ -184,6 +176,49 @@ namespace ZenithOptimizer.Services
 
         private static ProcessorSettingValue P(Guid g, uint ac, uint dc) { return new ProcessorSettingValue(g, ac, dc); }
 
+        public bool AcquireExecutionPowerRequest()
+        {
+            lock (_powerLock)
+            {
+                if (_powerRequestHandle != IntPtr.Zero) return true;
+                try
+                {
+                    var ctx = new REASON_CONTEXT
+                    {
+                        Version = POWER_REQUEST_CONTEXT_VERSION,
+                        Flags = POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+                        SimpleReasonString = "Zenith Game Optimizer Active Match"
+                    };
+                    IntPtr h = PowerCreateRequest(ref ctx);
+                    if (h == IntPtr.Zero || h == InvalidHandleValue) return false;
+                    if (!PowerSetRequest(h, PowerRequestExecutionRequired))
+                    {
+                        CloseHandle(h);
+                        return false;
+                    }
+                    _powerRequestHandle = h;
+                    return true;
+                }
+                catch (Exception ex) { Debug.WriteLine("[PowerPlan] AcquireExecutionPowerRequest error: " + ex.Message); return false; }
+            }
+        }
+
+        public void ReleaseExecutionPowerRequest()
+        {
+            IntPtr h;
+            lock (_powerLock)
+            {
+                h = _powerRequestHandle;
+                _powerRequestHandle = IntPtr.Zero;
+            }
+            if (h == IntPtr.Zero) return;
+            try { PowerClearRequest(h, PowerRequestExecutionRequired); }
+            catch (Exception ex) { Debug.WriteLine("[PowerPlan] PowerClearRequest error: " + ex.Message); }
+            finally { CloseHandle(h); }
+        }
+
+        public void Dispose() { ReleaseExecutionPowerRequest(); }
+
         public bool SetHighPerformanceScheme()
         {
             lock (_powerLock)
@@ -196,11 +231,7 @@ namespace ZenithOptimizer.Services
                     bool switched = false;
                     Guid target = HighPerformanceGuid;
                     if (current == target) switched = true;
-                    else if (SchemeExists(target) && PowerSetActiveScheme(IntPtr.Zero, ref target) == 0)
-                    {
-                        ClearSchemeCache();
-                        switched = true;
-                    }
+                    else if (SchemeExists(target) && PowerSetActiveScheme(IntPtr.Zero, ref target) == 0) { ClearSchemeCache(); switched = true; }
                     else
                     {
                         // Modern Standby (S0ix): legacy High Performance absent; use Best Performance overlay
@@ -209,15 +240,11 @@ namespace ZenithOptimizer.Services
                         else
                         {
                             if (!_overlayChanged) _originalOverlayGuid = curOverlay;
-                            if (TrySetOverlayScheme(BestPerformanceOverlayGuid))
-                            {
-                                _overlayChanged = true;
-                                ClearSchemeCache();
-                                switched = true;
-                            }
+                            if (TrySetOverlayScheme(BestPerformanceOverlayGuid)) { _overlayChanged = true; ClearSchemeCache(); switched = true; }
                         }
                     }
 
+                    AcquireExecutionPowerRequest();
                     if (_isThermalGuardActive) { string dummy; EnableLaptopThermalGuard(out dummy); }
                     else ApplySettingsWithFallback(GamingPowerSettings);
                     return switched;
@@ -228,6 +255,7 @@ namespace ZenithOptimizer.Services
 
         public bool RestoreOriginalScheme()
         {
+            ReleaseExecutionPowerRequest();
             lock (_powerLock)
             {
                 try
@@ -236,8 +264,7 @@ namespace ZenithOptimizer.Services
 
                     if (_overlayChanged)
                     {
-                        Guid restoreOverlay = (_originalOverlayGuid != Guid.Empty && _originalOverlayGuid != BestPerformanceOverlayGuid)
-                            ? _originalOverlayGuid : BalancedOverlayGuid;
+                        Guid restoreOverlay = (_originalOverlayGuid != Guid.Empty && _originalOverlayGuid != BestPerformanceOverlayGuid) ? _originalOverlayGuid : BalancedOverlayGuid;
                         TrySetOverlayScheme(restoreOverlay);
                         _overlayChanged = false;
                         _originalOverlayGuid = Guid.Empty;
@@ -251,8 +278,7 @@ namespace ZenithOptimizer.Services
                         _originalSchemeGuid = Guid.Empty;
                         if (current != target && SchemeExists(target))
                         {
-                            if (PowerSetActiveScheme(IntPtr.Zero, ref target) != 0)
-                                RunPowerProcess("powercfg", "/setactive " + target.ToString());
+                            if (PowerSetActiveScheme(IntPtr.Zero, ref target) != 0) RunPowerProcess("powercfg", "/setactive " + target.ToString());
                             ClearSchemeCache();
                         }
                     }
@@ -306,10 +332,7 @@ namespace ZenithOptimizer.Services
             RunPowerProcess("cmd.exe", "/c powercfg " + sb.ToString());
         }
 
-        private void ApplySettingsWithFallback(ProcessorSettingValue[] settings)
-        {
-            if (!SetProcessorSettingsBatched(settings)) FallbackPowerCfg(settings);
-        }
+        private void ApplySettingsWithFallback(ProcessorSettingValue[] settings) { if (!SetProcessorSettingsBatched(settings)) FallbackPowerCfg(settings); }
 
         private bool TryApplyProcessorSettings(ProcessorSettingValue[] settings, string okMsg, string errPrefix, out string message)
         {
@@ -317,25 +340,13 @@ namespace ZenithOptimizer.Services
             catch (Exception ex) { message = errPrefix + ex.Message; return false; }
         }
 
-        public bool UnparkCpuCores(out string message)
-        {
-            return TryApplyProcessorSettings(UnparkSettings,
-                "CPU Core Parking Disabled (100% active state). Zero teamfight thread wakeup latency.",
-                "Failed to unpark CPU cores: ", out message);
-        }
-
-        public bool RestoreCpuCoreParking(out string message)
-        {
-            return TryApplyProcessorSettings(RestoreParkSettings,
-                "CPU Core Parking restored to Windows default scheme thresholds (P-cores & E-cores).",
-                "Failed to restore Core Parking: ", out message);
-        }
+        public bool UnparkCpuCores(out string message) { return TryApplyProcessorSettings(UnparkSettings, "CPU Core Parking Disabled (100% active state). Zero teamfight thread wakeup latency.", "Failed to unpark CPU cores: ", out message); }
+        public bool RestoreCpuCoreParking(out string message) { return TryApplyProcessorSettings(RestoreParkSettings, "CPU Core Parking restored to Windows default scheme thresholds (P-cores & E-cores).", "Failed to restore Core Parking: ", out message); }
 
         public bool IsLaptopThermalGuardActive()
         {
             uint boost, throttle;
-            if (TryReadActiveAcSetting(PerfBoostModeGuid, out boost) &&
-                TryReadActiveAcSetting(ProcThrottleMaxGuid, out throttle))
+            if (TryReadActiveAcSetting(PerfBoostModeGuid, out boost) && TryReadActiveAcSetting(ProcThrottleMaxGuid, out throttle))
                 _isThermalGuardActive = (boost == 0 && throttle <= 99) || boost == 0;
             return _isThermalGuardActive;
         }
@@ -344,27 +355,21 @@ namespace ZenithOptimizer.Services
 
         public bool EnableLaptopThermalGuard(out string message)
         {
-            bool ok = TryApplyProcessorSettings(ThermalGuardSettings,
-                "Laptop Thermal Guard active: Active ACPI fan curve engaged & 99% CPU thermal ceiling applied (temperatures reduced).",
-                "Failed to engage Laptop Thermal Guard: ", out message);
+            bool ok = TryApplyProcessorSettings(ThermalGuardSettings, "Laptop Thermal Guard active: Active ACPI fan curve engaged & 99% CPU thermal ceiling applied (temperatures reduced).", "Failed to engage Laptop Thermal Guard: ", out message);
             if (ok) _isThermalGuardActive = true;
             return ok;
         }
 
         public bool RestoreLaptopThermalGuard(out string message)
         {
-            bool ok = TryApplyProcessorSettings(RestoreThermalSettings,
-                "Laptop Thermal Guard restored: standard 100% processor ceiling & Turbo Boost re-enabled.",
-                "Failed to restore standard thermal profile: ", out message);
+            bool ok = TryApplyProcessorSettings(RestoreThermalSettings, "Laptop Thermal Guard restored: standard 100% processor ceiling & Turbo Boost re-enabled.", "Failed to restore standard thermal profile: ", out message);
             if (ok) { _isThermalGuardActive = false; _isInstantCooldownActive = false; }
             return ok;
         }
 
         public bool EngageInstantCooldown(out string message)
         {
-            bool ok = TryApplyProcessorSettings(InstantCooldownSettings,
-                "Instant Cooldown active: ACPI fans engaged, Turbo off, and CPU capped at 80% to dump heat rapidly.",
-                "Failed to engage Instant Cooldown: ", out message);
+            bool ok = TryApplyProcessorSettings(InstantCooldownSettings, "Instant Cooldown active: ACPI fans engaged, Turbo off, and CPU capped at 80% to dump heat rapidly.", "Failed to engage Instant Cooldown: ", out message);
             if (ok) { _isInstantCooldownActive = true; _isThermalGuardActive = true; }
             return ok;
         }

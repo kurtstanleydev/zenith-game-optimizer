@@ -131,6 +131,8 @@ namespace ZenithOptimizer.Services
                 _isManualBoostActive = false;
                 _loggedSessionConflict = false;
                 _cachedPowerPlan = null;
+                _lastFgPid = 0;
+                _idleScanTick = 0;
             }
 
             if (exitedProfile != null)
