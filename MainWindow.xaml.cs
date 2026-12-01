@@ -14,6 +14,7 @@ namespace ZenithOptimizer
 {
     public partial class MainWindow : Window
     {
+        public static readonly string AppVersion = GetAppVersion();
         private readonly ProcessMonitorService _monitorService;
         private System.Windows.Forms.NotifyIcon _notifyIcon;
         private System.Windows.Forms.MenuItem _trayCoolerMenuItem;
@@ -24,9 +25,14 @@ namespace ZenithOptimizer
         private bool _isDarkMode = true; // Default Obsidian Dark Mode
         private bool _isLoadingSettings = false;
 
+        private static string GetAppVersion() { Version v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version; return v != null ? ("v" + v.Major + "." + v.Minor + "." + v.Build) : "v3.2.0"; }
+
         public MainWindow()
         {
             InitializeComponent();
+            Title = "Zenith Game Optimizer " + AppVersion;
+            TxtBrandVersion.Text = "OPTIMIZER · " + AppVersion;
+            TxtFooterVersion.Text = "Zenith " + AppVersion + " · Win32 Native";
 
             _monitorService = new ProcessMonitorService();
 
@@ -49,19 +55,23 @@ namespace ZenithOptimizer
             PopulateGameProfiles();
             RefreshInstalledGamesAsync(false, false);
 
-            // Defer WinForms/GDI+ tray icon creation until after first WPF render
+            // Defer WinForms/GDI+ tray icon creation and initial log appends past first WPF render
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(delegate
             {
                 if (_notifyIcon == null)
                 {
                     InitializeTrayIcon();
                 }
+                if (TxtEventLog != null)
+                {
+                    string t = DateTime.Now.ToString("HH:mm:ss");
+                    TxtEventLog.AppendText(string.Format(
+                        "[{0}] Zenith Game Optimizer engine initialized.\r\n" +
+                        "[{0}] High-precision timer engine ready (0.500 ms target resolution).\r\n" +
+                        "[{0}] Adaptive scheduling: BlueStacks VM hypervisor safety active (unrestricted cores, AboveNormal priority).\r\n" +
+                        "[{0}] Audio Stutter Shield active: audiodg.exe protected from teamfight frame drops.\r\n", t));
+                }
             }));
-
-            Log("Zenith Game Optimizer engine initialized.");
-            Log("High-precision timer engine ready (0.500 ms target resolution).");
-            Log("Adaptive scheduling: BlueStacks VM hypervisor safety active (unrestricted cores, AboveNormal priority).");
-            Log("Audio Stutter Shield active: audiodg.exe protected from teamfight frame drops.");
 
             // Offload all startup disk, registry, WMI, and persistent OS tweak I/O off the UI thread
             bool enableAudio = _monitorService.Settings.EnableAudioStabilization;
@@ -203,7 +213,8 @@ namespace ZenithOptimizer
                 }
                 if (BtnToggleFpsOverlay != null)
                 {
-                    BtnToggleFpsOverlay.Content = ZenithOptimizer.UI.FpsMeterOverlay.Instance.IsVisible ? "FPS Overlay · On" : "FPS Overlay";
+                    bool overlayVisible = _monitorService.Settings.IsFpsMeterEnabled && ZenithOptimizer.UI.FpsMeterOverlay.Instance.IsVisible;
+                    BtnToggleFpsOverlay.Content = overlayVisible ? "FPS Overlay · On" : "FPS Overlay";
                 }
                 SyncActionButtonVisuals();
             }
@@ -230,11 +241,11 @@ namespace ZenithOptimizer
 
             var animY = new DoubleAnimation(14, 0, new Duration(TimeSpan.FromMilliseconds(220)))
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                EasingFunction = SharedEaseOut
             };
             var animOpacity = new DoubleAnimation(0.2, 1.0, new Duration(TimeSpan.FromMilliseconds(200)))
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                EasingFunction = SharedEaseOut
             };
 
             translateTransform.BeginAnimation(TranslateTransform.YProperty, animY);

@@ -39,6 +39,7 @@ namespace ZenithOptimizer.Services
             }
             StandaloneGameDetector.InvalidateCache();
             SteamGameDetector.InvalidateCache();
+            RiotGameDetector.InvalidateCache();
         }
 
         public static bool BringWindowToForeground(Process process)
@@ -171,16 +172,20 @@ namespace ZenithOptimizer.Services
 
             if (uncached.Count == 0) return;
 
-            // Pre-warm shared shortcut and Steam library caches once before parallel per-profile detection
-            StandaloneGameDetector.WarmShortcutCache();
-
             if (uncached.Count == 1)
             {
+                StandaloneGameDetector.WarmShortcutCache();
                 ScanSingleProfileUncached(uncached[0], now);
             }
             else
             {
-                var opts = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Math.Max(1, Environment.ProcessorCount)) };
+                // Pre-warm independent shortcut, Steam library, and Riot caches concurrently
+                Parallel.Invoke(
+                    StandaloneGameDetector.WarmShortcutCache,
+                    SteamGameDetector.WarmCache,
+                    RiotGameDetector.WarmCache);
+
+                var opts = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(8, Math.Max(2, Environment.ProcessorCount)) };
                 Parallel.ForEach(uncached, opts, delegate(GameProfile profile)
                 {
                     ScanSingleProfileUncached(profile, now);

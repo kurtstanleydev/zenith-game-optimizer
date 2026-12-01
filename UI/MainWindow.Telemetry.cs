@@ -51,11 +51,11 @@ namespace ZenithOptimizer
 
                 var animFade = new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(160)))
                 {
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                    EasingFunction = SharedEaseOut
                 };
                 var animSlide = new DoubleAnimation(10.0, 0.0, new Duration(TimeSpan.FromMilliseconds(160)))
                 {
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                    EasingFunction = SharedEaseOut
                 };
                 ToastNotification.BeginAnimation(UIElement.OpacityProperty, animFade);
                 var tt = ToastNotification.RenderTransform as TranslateTransform;
@@ -72,7 +72,7 @@ namespace ZenithOptimizer
                     {
                         var closeFade = new DoubleAnimation(ToastNotification.Opacity, 0.0, new Duration(TimeSpan.FromMilliseconds(140)))
                         {
-                            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+                            EasingFunction = SharedEaseIn
                         };
                         closeFade.Completed += (cs, ce) => { ToastNotification.Visibility = Visibility.Collapsed; };
                         ToastNotification.BeginAnimation(UIElement.OpacityProperty, closeFade);

@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
@@ -72,6 +73,25 @@ namespace ZenithOptimizer
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            // Multi-core background JIT: pre-compiles startup methods on background cores after first launch
+            try
+            {
+                string jitProfileDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "ZenithOptimizer",
+                    "JitProfile");
+                if (!Directory.Exists(jitProfileDir))
+                {
+                    Directory.CreateDirectory(jitProfileDir);
+                }
+                ProfileOptimization.SetProfileRoot(jitProfileDir);
+                ProfileOptimization.StartProfile("Zenith.startup.profile");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[App] ProfileOptimization: " + ex.Message);
+            }
+
             try
             {
                 ResourceAssembly = typeof(App).Assembly;

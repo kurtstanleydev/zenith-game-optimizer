@@ -283,6 +283,11 @@ namespace ZenithOptimizer
             }
         }
 
+        private static readonly System.Text.RegularExpressions.Regex ActiveToolsArrayRegex =
+            new System.Text.RegularExpressions.Regex(@"\""ActiveTools\""\s*:\s*\[([^\]]*)\]", System.Text.RegularExpressions.RegexOptions.Compiled);
+        private static readonly System.Text.RegularExpressions.Regex QuotedStringRegex =
+            new System.Text.RegularExpressions.Regex(@"\""([^\""]+)\""", System.Text.RegularExpressions.RegexOptions.Compiled);
+
         private void BtnImportProfile_Click(object sender, RoutedEventArgs e)
         {
             try
@@ -298,11 +303,11 @@ namespace ZenithOptimizer
                     string json = File.ReadAllText(ofd.FileName);
                     int loadedTools = 0;
 
-                    var toolMatches = System.Text.RegularExpressions.Regex.Matches(json, @"\""ActiveTools\""\s*:\s*\[([^\]]*)\]");
-                    if (toolMatches.Count > 0)
+                    var toolMatch = ActiveToolsArrayRegex.Match(json);
+                    if (toolMatch.Success)
                     {
-                        string inner = toolMatches[0].Groups[1].Value;
-                        var items = System.Text.RegularExpressions.Regex.Matches(inner, @"\""([^\""]+)\""");
+                        string inner = toolMatch.Groups[1].Value;
+                        var items = QuotedStringRegex.Matches(inner);
                         foreach (System.Text.RegularExpressions.Match m in items)
                         {
                             string toolName = m.Groups[1].Value;
@@ -374,11 +379,11 @@ namespace ZenithOptimizer
             if (PnlGameProfilesList == null) return;
             var fadeAnim = new DoubleAnimation(0.25, 1.0, new Duration(TimeSpan.FromMilliseconds(180)))
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                EasingFunction = SharedEaseOut
             };
             var slideAnim = new DoubleAnimation(10.0, 0.0, new Duration(TimeSpan.FromMilliseconds(180)))
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                EasingFunction = SharedEaseOut
             };
             PnlGameProfilesList.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
             var trans = PnlGameProfilesList.RenderTransform as TranslateTransform;

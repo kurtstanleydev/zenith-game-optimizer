@@ -5,6 +5,13 @@ namespace ZenithOptimizer.Services.Launcher
 {
     public static class BlueStacksDetector
     {
+        private static readonly string[] BsCandidates = new string[]
+        {
+            @"C:\Program Files\BlueStacks_nxt\HD-Player.exe",
+            @"C:\Program Files (x86)\BlueStacks_nxt\HD-Player.exe",
+            @"C:\Program Files\BlueStacks\HD-Player.exe"
+        };
+
         public static bool DetectBlueStacks(out string detectedPath)
         {
             detectedPath = null;
@@ -15,18 +22,11 @@ namespace ZenithOptimizer.Services.Launcher
                 return true;
             }
 
-            string[] bsCandidates = new string[]
+            for (int i = 0; i < BsCandidates.Length; i++)
             {
-                @"C:\Program Files\BlueStacks_nxt\HD-Player.exe",
-                @"C:\Program Files (x86)\BlueStacks_nxt\HD-Player.exe",
-                @"C:\Program Files\BlueStacks\HD-Player.exe"
-            };
-
-            foreach (string path in bsCandidates)
-            {
-                if (File.Exists(path))
+                if (File.Exists(BsCandidates[i]))
                 {
-                    detectedPath = path;
+                    detectedPath = BsCandidates[i];
                     return true;
                 }
             }

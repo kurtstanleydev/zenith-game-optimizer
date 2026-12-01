@@ -6,26 +6,86 @@ namespace ZenithOptimizer.Services.Launcher
 {
     public static class RiotGameDetector
     {
+        private static readonly Regex RiotClientJsonRegex = new Regex(@"""([^""]*RiotClientServices\.exe)""", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex ProductInstallPathRegex = new Regex(@"product_install_full_path:\s*""?([^""\r\n]+)""?", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        private static readonly string[] ValorantDirectCandidates = new string[]
+        {
+            @"C:\Riot Games\VALORANT\live\VALORANT.exe",
+            @"D:\Riot Games\VALORANT\live\VALORANT.exe",
+            @"E:\Riot Games\VALORANT\live\VALORANT.exe"
+        };
+
+        private static readonly string[] LeagueDirectCandidates = new string[]
+        {
+            @"C:\Riot Games\League of Legends\LeagueClient.exe",
+            @"D:\Riot Games\League of Legends\LeagueClient.exe",
+            @"E:\Riot Games\League of Legends\LeagueClient.exe"
+        };
+
+        private static readonly object _riotCacheLock = new object();
+        private static string _cachedRiotClientExe;
+        private static bool _hasCachedRiotClient;
+        private static DateTime _riotCacheUtc = DateTime.MinValue;
+        private const double RiotCacheTtlSeconds = 30.0;
+
+        public static void InvalidateCache()
+        {
+            lock (_riotCacheLock)
+            {
+                _cachedRiotClientExe = null;
+                _hasCachedRiotClient = false;
+                _riotCacheUtc = DateTime.MinValue;
+            }
+        }
+
+        public static void WarmCache()
+        {
+            FindRiotClientExe();
+        }
+
         public static string FindRiotClientExe()
         {
-            string defaultClient = @"C:\Riot Games\Riot Client\RiotClientServices.exe";
-            if (File.Exists(defaultClient)) return defaultClient;
-
-            string jsonPath = @"C:\ProgramData\Riot Games\RiotClientInstalls.json";
-            if (File.Exists(jsonPath))
+            lock (_riotCacheLock)
             {
-                try
+                if (_hasCachedRiotClient && (DateTime.UtcNow - _riotCacheUtc).TotalSeconds < RiotCacheTtlSeconds)
                 {
-                    string content = File.ReadAllText(jsonPath);
-                    foreach (Match m in Regex.Matches(content, @"""([^""]*RiotClientServices\.exe)""", RegexOptions.IgnoreCase))
+                    return _cachedRiotClientExe;
+                }
+
+                string found = null;
+                string defaultClient = @"C:\Riot Games\Riot Client\RiotClientServices.exe";
+                if (File.Exists(defaultClient))
+                {
+                    found = defaultClient;
+                }
+                else
+                {
+                    string jsonPath = @"C:\ProgramData\Riot Games\RiotClientInstalls.json";
+                    if (File.Exists(jsonPath))
                     {
-                        string candidate = m.Groups[1].Value.Replace(@"\\", @"\").Replace('/', '\\');
-                        if (File.Exists(candidate)) return candidate;
+                        try
+                        {
+                            string content = File.ReadAllText(jsonPath);
+                            foreach (Match m in RiotClientJsonRegex.Matches(content))
+                            {
+                                string candidate = m.Groups[1].Value.Replace(@"\\", @"\").Replace('/', '\\');
+                                if (File.Exists(candidate))
+                                {
+                                    found = candidate;
+                                    break;
+                                }
+                            }
+                        }
+                        catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
                     }
                 }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+
+                _cachedRiotClientExe = found;
+                _hasCachedRiotClient = true;
+                _riotCacheUtc = DateTime.UtcNow;
+                return found;
             }
-            return null;
         }
 
         private static string FindProductInstallDir(string productFolderName)
@@ -36,7 +96,7 @@ namespace ZenithOptimizer.Services.Launcher
                 try
                 {
                     string yaml = File.ReadAllText(metaPath);
-                    Match m = Regex.Match(yaml, @"product_install_full_path:\s*""?([^""\r\n]+)""?", RegexOptions.IgnoreCase);
+                    Match m = ProductInstallPathRegex.Match(yaml);
                     if (m.Success)
                     {
                         string dir = m.Groups[1].Value.Trim().Replace('/', '\\');
@@ -67,17 +127,11 @@ namespace ZenithOptimizer.Services.Launcher
                 return true;
             }
 
-            string[] directCandidates = new[]
+            for (int i = 0; i < ValorantDirectCandidates.Length; i++)
             {
-                @"C:\Riot Games\VALORANT\live\VALORANT.exe",
-                @"D:\Riot Games\VALORANT\live\VALORANT.exe",
-                @"E:\Riot Games\VALORANT\live\VALORANT.exe"
-            };
-            foreach (string exe in directCandidates)
-            {
-                if (File.Exists(exe))
+                if (File.Exists(ValorantDirectCandidates[i]))
                 {
-                    detectedPath = exe;
+                    detectedPath = ValorantDirectCandidates[i];
                     return true;
                 }
             }
@@ -110,17 +164,11 @@ namespace ZenithOptimizer.Services.Launcher
                 return true;
             }
 
-            string[] directCandidates = new[]
+            for (int i = 0; i < LeagueDirectCandidates.Length; i++)
             {
-                @"C:\Riot Games\League of Legends\LeagueClient.exe",
-                @"D:\Riot Games\League of Legends\LeagueClient.exe",
-                @"E:\Riot Games\League of Legends\LeagueClient.exe"
-            };
-            foreach (string exe in directCandidates)
-            {
-                if (File.Exists(exe))
+                if (File.Exists(LeagueDirectCandidates[i]))
                 {
-                    detectedPath = exe;
+                    detectedPath = LeagueDirectCandidates[i];
                     return true;
                 }
             }

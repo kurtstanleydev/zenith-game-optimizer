@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 using ZenithOptimizer.Models;
 
@@ -42,56 +43,68 @@ namespace ZenithOptimizer.Services.Launcher
                 {
                     return _cachedShortcuts;
                 }
-            }
 
-            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            string commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+                string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
 
-            var searchDirs = new string[]
-            {
-                Path.Combine(userProfile, @"OneDrive\Desktop\Games"),
-                Path.Combine(userProfile, @"OneDrive\Desktop"),
-                Path.Combine(desktop, "Games"),
-                desktop,
-                Path.Combine(commonDesktop, "Games"),
-                commonDesktop,
-                @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Riot Games",
-                @"C:\Games",
-                Environment.GetFolderPath(Environment.SpecialFolder.Programs),
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
-            };
-
-            var found = new List<ShortcutEntry>(64);
-            var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (int d = 0; d < searchDirs.Length; d++)
-            {
-                string dir = searchDirs[d];
-                if (string.IsNullOrEmpty(dir) || !seenDirs.Add(dir) || !Directory.Exists(dir)) continue;
-                try
+                var rawDirs = new string[]
                 {
-                    string[] files = Directory.GetFiles(dir, "*.lnk", SearchOption.TopDirectoryOnly);
-                    if (files != null && files.Length > 0)
+                    Path.Combine(userProfile, @"OneDrive\Desktop\Games"),
+                    Path.Combine(userProfile, @"OneDrive\Desktop"),
+                    Path.Combine(desktop, "Games"),
+                    desktop,
+                    Path.Combine(commonDesktop, "Games"),
+                    commonDesktop,
+                    @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Riot Games",
+                    @"C:\Games",
+                    Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
+                };
+
+                var uniqueDirs = new List<string>(rawDirs.Length);
+                var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int d = 0; d < rawDirs.Length; d++)
+                {
+                    if (!string.IsNullOrEmpty(rawDirs[d]) && seenDirs.Add(rawDirs[d]))
                     {
-                        for (int i = 0; i < files.Length; i++)
-                        {
-                            found.Add(new ShortcutEntry
-                            {
-                                FullPath = files[i],
-                                FileName = Path.GetFileName(files[i])
-                            });
-                        }
+                        uniqueDirs.Add(rawDirs[d]);
                     }
                 }
-                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
-            }
 
-            lock (_shortcutCacheLock)
-            {
+                string[][] perDirFiles = new string[uniqueDirs.Count][];
+                Parallel.For(0, uniqueDirs.Count, delegate(int idx)
+                {
+                    string dir = uniqueDirs[idx];
+                    try
+                    {
+                        if (Directory.Exists(dir))
+                        {
+                            perDirFiles[idx] = Directory.GetFiles(dir, "*.lnk", SearchOption.TopDirectoryOnly);
+                        }
+                    }
+                    catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+                });
+
+                var found = new List<ShortcutEntry>(64);
+                for (int d = 0; d < perDirFiles.Length; d++)
+                {
+                    string[] files = perDirFiles[d];
+                    if (files == null || files.Length == 0) continue;
+                    for (int i = 0; i < files.Length; i++)
+                    {
+                        found.Add(new ShortcutEntry
+                        {
+                            FullPath = files[i],
+                            FileName = Path.GetFileName(files[i])
+                        });
+                    }
+                }
+
                 _cachedShortcuts = found;
                 _shortcutCacheUtc = DateTime.UtcNow;
+                return found;
             }
-            return found;
         }
 
         public static string FindShortcut(params string[] patterns)
@@ -161,20 +174,22 @@ namespace ZenithOptimizer.Services.Launcher
                 string versionsDir = Path.Combine(localApp, @"Roblox\Versions");
                 if (Directory.Exists(versionsDir))
                 {
-                    string[] exes = Directory.GetFiles(versionsDir, "RobloxPlayerBeta.exe", SearchOption.AllDirectories);
-                    if (exes != null && exes.Length > 0)
+                    string newest = null;
+                    DateTime newestTime = DateTime.MinValue;
+                    string[] versionDirs = Directory.GetDirectories(versionsDir);
+                    for (int i = 0; i < versionDirs.Length; i++)
                     {
-                        string newest = exes[0];
-                        DateTime newestTime = File.GetLastWriteTimeUtc(newest);
-                        for (int i = 1; i < exes.Length; i++)
+                        string candidate = Path.Combine(versionDirs[i], "RobloxPlayerBeta.exe");
+                        if (!File.Exists(candidate)) continue;
+                        DateTime t = File.GetLastWriteTimeUtc(candidate);
+                        if (newest == null || t > newestTime)
                         {
-                            DateTime t = File.GetLastWriteTimeUtc(exes[i]);
-                            if (t > newestTime)
-                            {
-                                newest = exes[i];
-                                newestTime = t;
-                            }
+                            newest = candidate;
+                            newestTime = t;
                         }
+                    }
+                    if (newest != null)
+                    {
                         detectedPath = newest;
                         return true;
                     }
@@ -185,33 +200,75 @@ namespace ZenithOptimizer.Services.Launcher
             return false;
         }
 
+        private static readonly string[] TekkenPaths = new string[]
+        {
+            @"C:\Games\TEKKEN 7\TekkenGame\Binaries\Win64\TekkenGame-Win64-Shipping.exe",
+            @"C:\Games\TEKKEN 7\Tekken7.exe",
+            @"D:\Games\TEKKEN 7\TekkenGame\Binaries\Win64\TekkenGame-Win64-Shipping.exe",
+            @"D:\Games\TEKKEN 7\Tekken7.exe",
+            @"C:\Games\TEKKEN 8\Polaris\Binaries\Win64\Polaris-Win64-Shipping.exe"
+        };
+
+        private static readonly string[] BloodbornePaths = new string[]
+        {
+            @"C:\Games\Bloodborne\bbport-windows\Play Bloodborne.exe",
+            @"C:\Games\Bloodborne\bbport-windows\Bloodborne.exe",
+            @"D:\Games\Bloodborne\bbport-windows\Play Bloodborne.exe",
+            @"D:\Games\Bloodborne\bbport-windows\Bloodborne.exe",
+            @"C:\Games\Bloodborne\Bloodborne.exe",
+            @"D:\Games\Bloodborne\Bloodborne.exe"
+        };
+
+        private static readonly string[] Ac4Paths = new string[]
+        {
+            @"C:\Games\Assassins's Creed 4 - Black Flag\AC4BFSP.exe",
+            @"C:\Games\Assassin's Creed IV Black Flag\AC4BFSP.exe",
+            @"C:\Games\Assassin's Creed 4 Black Flag\AC4BFSP.exe",
+            @"D:\Games\Assassins's Creed 4 - Black Flag\AC4BFSP.exe",
+            @"D:\Games\Assassin's Creed IV Black Flag\AC4BFSP.exe",
+            @"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Assassin's Creed IV Black Flag\AC4BFSP.exe"
+        };
+
+        private static readonly string[] MagicChessPaths = new string[]
+        {
+            @"C:\Program Files (x86)\MagicChessGoGo\MagicChessGoGo\MagicChessGoGo.exe",
+            @"C:\Program Files (x86)\MagicChessGoGo\moontonmcgglauncher.exe",
+            @"C:\Program Files\MagicChessGoGo\MagicChessGoGo\MagicChessGoGo.exe",
+            @"C:\Program Files\MagicChessGoGo\moontonmcgglauncher.exe"
+        };
+
+        private static readonly string[] AcuPaths = new string[]
+        {
+            @"C:\Games\Assassin's Creed - Unity\ACU.exe",
+            @"D:\Games\Assassin's Creed - Unity\ACU.exe",
+            @"C:\Games\Assassin's Creed Unity\ACU.exe",
+            @"D:\Games\Assassin's Creed Unity\ACU.exe",
+            @"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Assassin's Creed Unity\ACU.exe",
+            @"D:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Assassin's Creed Unity\ACU.exe"
+        };
+
+        private static readonly string[] HoyoPaths = new string[]
+        {
+            @"C:\Program Files\HoYoPlay\launcher.exe",
+            @"C:\Program Files\Genshin Impact\launcher.exe",
+            @"C:\Program Files\Genshin Impact\Genshin Impact Game\GenshinImpact.exe",
+            @"C:\Program Files\Star Rail\Games\StarRail.exe"
+        };
+
+        private static string FindFirstExistingFile(string[] candidates)
+        {
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                if (File.Exists(candidates[i])) return candidates[i];
+            }
+            return null;
+        }
+
         public static bool DetectTekken(string id, out string detectedPath)
         {
-            detectedPath = null;
-            string sc = FindShortcut("TEKKEN 7", "Tekken 7", "TEKKEN 8", "Tekken 8", "Tekken");
-            if (!string.IsNullOrEmpty(sc))
-            {
-                detectedPath = sc;
-                return true;
-            }
-
-            string[] tekkenPaths = new string[]
-            {
-                @"C:\Games\TEKKEN 7\TekkenGame\Binaries\Win64\TekkenGame-Win64-Shipping.exe",
-                @"C:\Games\TEKKEN 7\Tekken7.exe",
-                @"D:\Games\TEKKEN 7\TekkenGame\Binaries\Win64\TekkenGame-Win64-Shipping.exe",
-                @"D:\Games\TEKKEN 7\Tekken7.exe",
-                @"C:\Games\TEKKEN 8\Polaris\Binaries\Win64\Polaris-Win64-Shipping.exe"
-            };
-
-            foreach (string p in tekkenPaths)
-            {
-                if (File.Exists(p))
-                {
-                    detectedPath = p;
-                    return true;
-                }
-            }
+            detectedPath = FindShortcut("TEKKEN 7", "Tekken 7", "TEKKEN 8", "Tekken 8", "Tekken")
+                ?? FindFirstExistingFile(TekkenPaths);
+            if (!string.IsNullOrEmpty(detectedPath)) return true;
 
             int sId = id.Equals("tekken8", StringComparison.OrdinalIgnoreCase) ? 1778820 : 389730;
             return SteamGameDetector.DetectSteamGame(sId, out detectedPath);
@@ -219,126 +276,27 @@ namespace ZenithOptimizer.Services.Launcher
 
         public static bool DetectBloodborne(out string detectedPath)
         {
-            detectedPath = null;
-            string sc = FindShortcut("Play Bloodborne", "Bloodborne");
-            if (!string.IsNullOrEmpty(sc))
-            {
-                detectedPath = sc;
-                return true;
-            }
-
-            string[] bbPaths = new string[]
-            {
-                @"C:\Games\Bloodborne\bbport-windows\Play Bloodborne.exe",
-                @"C:\Games\Bloodborne\bbport-windows\Bloodborne.exe",
-                @"D:\Games\Bloodborne\bbport-windows\Play Bloodborne.exe",
-                @"D:\Games\Bloodborne\bbport-windows\Bloodborne.exe",
-                @"C:\Games\Bloodborne\Bloodborne.exe",
-                @"D:\Games\Bloodborne\Bloodborne.exe"
-            };
-
-            foreach (string p in bbPaths)
-            {
-                if (File.Exists(p))
-                {
-                    detectedPath = p;
-                    return true;
-                }
-            }
-
-            return false;
+            detectedPath = FindShortcut("Play Bloodborne", "Bloodborne") ?? FindFirstExistingFile(BloodbornePaths);
+            return !string.IsNullOrEmpty(detectedPath);
         }
 
         public static bool DetectAssassinCreedBlackFlag(out string detectedPath)
         {
-            detectedPath = null;
-            string sc = FindShortcut("Assassin's Creed IV", "Black Flag", "AC4BF");
-            if (!string.IsNullOrEmpty(sc))
-            {
-                detectedPath = sc;
-                return true;
-            }
-
-            string[] ac4Paths = new string[]
-            {
-                @"C:\Games\Assassins's Creed 4 - Black Flag\AC4BFSP.exe",
-                @"C:\Games\Assassin's Creed IV Black Flag\AC4BFSP.exe",
-                @"C:\Games\Assassin's Creed 4 Black Flag\AC4BFSP.exe",
-                @"D:\Games\Assassins's Creed 4 - Black Flag\AC4BFSP.exe",
-                @"D:\Games\Assassin's Creed IV Black Flag\AC4BFSP.exe",
-                @"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Assassin's Creed IV Black Flag\AC4BFSP.exe"
-            };
-
-            foreach (string p in ac4Paths)
-            {
-                if (File.Exists(p))
-                {
-                    detectedPath = p;
-                    return true;
-                }
-            }
-
+            detectedPath = FindShortcut("Assassin's Creed IV", "Black Flag", "AC4BF") ?? FindFirstExistingFile(Ac4Paths);
+            if (!string.IsNullOrEmpty(detectedPath)) return true;
             return SteamGameDetector.DetectSteamGame(242050, out detectedPath);
         }
 
         public static bool DetectMagicChess(out string detectedPath)
         {
-            detectedPath = null;
-            string sc = FindShortcut("Magic Chess", "moontonmcgglauncher", "MagicChessGoGo");
-            if (!string.IsNullOrEmpty(sc))
-            {
-                detectedPath = sc;
-                return true;
-            }
-
-            string[] mcPaths = new string[]
-            {
-                @"C:\Program Files (x86)\MagicChessGoGo\MagicChessGoGo\MagicChessGoGo.exe",
-                @"C:\Program Files (x86)\MagicChessGoGo\moontonmcgglauncher.exe",
-                @"C:\Program Files\MagicChessGoGo\MagicChessGoGo\MagicChessGoGo.exe",
-                @"C:\Program Files\MagicChessGoGo\moontonmcgglauncher.exe"
-            };
-
-            foreach (string p in mcPaths)
-            {
-                if (File.Exists(p))
-                {
-                    detectedPath = p;
-                    return true;
-                }
-            }
-
-            return false;
+            detectedPath = FindShortcut("Magic Chess", "moontonmcgglauncher", "MagicChessGoGo") ?? FindFirstExistingFile(MagicChessPaths);
+            return !string.IsNullOrEmpty(detectedPath);
         }
+
         public static bool DetectAssassinCreedUnity(out string detectedPath)
         {
-            detectedPath = null;
-            string sc = FindShortcut("Assassin's Creed Unity", "ACU", "AC Unity");
-            if (!string.IsNullOrEmpty(sc))
-            {
-                detectedPath = sc;
-                return true;
-            }
-
-            string[] acuPaths = new string[]
-            {
-                @"C:\Games\Assassin's Creed - Unity\ACU.exe",
-                @"D:\Games\Assassin's Creed - Unity\ACU.exe",
-                @"C:\Games\Assassin's Creed Unity\ACU.exe",
-                @"D:\Games\Assassin's Creed Unity\ACU.exe",
-                @"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Assassin's Creed Unity\ACU.exe",
-                @"D:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Assassin's Creed Unity\ACU.exe"
-            };
-
-            foreach (string p in acuPaths)
-            {
-                if (File.Exists(p))
-                {
-                    detectedPath = p;
-                    return true;
-                }
-            }
-
+            detectedPath = FindShortcut("Assassin's Creed Unity", "ACU", "AC Unity") ?? FindFirstExistingFile(AcuPaths);
+            if (!string.IsNullOrEmpty(detectedPath)) return true;
             return SteamGameDetector.DetectSteamGame(289650, out detectedPath);
         }
 
@@ -358,12 +316,12 @@ namespace ZenithOptimizer.Services.Launcher
                 try
                 {
                     string[] items = Directory.GetFiles(epicManifests, "*.item");
-                    foreach (string item in items)
+                    for (int i = 0; i < items.Length; i++)
                     {
-                        string text = File.ReadAllText(item);
+                        string text = File.ReadAllText(items[i]);
                         if (text.IndexOf("Fortnite", StringComparison.OrdinalIgnoreCase) >= 0)
                         {
-                            detectedPath = item;
+                            detectedPath = items[i];
                             return true;
                         }
                     }
@@ -376,25 +334,8 @@ namespace ZenithOptimizer.Services.Launcher
 
         public static bool DetectGenshin(out string detectedPath)
         {
-            detectedPath = null;
-            string[] hoyoPaths = new string[]
-            {
-                @"C:\Program Files\HoYoPlay\launcher.exe",
-                @"C:\Program Files\Genshin Impact\launcher.exe",
-                @"C:\Program Files\Genshin Impact\Genshin Impact Game\GenshinImpact.exe",
-                @"C:\Program Files\Star Rail\Games\StarRail.exe"
-            };
-
-            foreach (string hp in hoyoPaths)
-            {
-                if (File.Exists(hp))
-                {
-                    detectedPath = hp;
-                    return true;
-                }
-            }
-
-            return false;
+            detectedPath = FindFirstExistingFile(HoyoPaths);
+            return !string.IsNullOrEmpty(detectedPath);
         }
 
         public static bool DetectMinecraft(out string detectedPath)

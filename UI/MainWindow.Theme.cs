@@ -3,11 +3,43 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace ZenithOptimizer
 {
     public partial class MainWindow : Window
     {
+        internal static readonly CubicEase SharedEaseOut = CreateFrozenEase(EasingMode.EaseOut);
+        internal static readonly CubicEase SharedEaseIn = CreateFrozenEase(EasingMode.EaseIn);
+
+        private static CubicEase CreateFrozenEase(EasingMode mode)
+        {
+            var ease = new CubicEase { EasingMode = mode };
+            if (ease.CanFreeze) ease.Freeze();
+            return ease;
+        }
+
+        private static readonly SolidColorBrush DarkBgBase = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(11, 14, 20)));
+        private static readonly SolidColorBrush DarkBgSidebar = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(14, 18, 27)));
+        private static readonly SolidColorBrush DarkBgCard = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(18, 23, 34)));
+        private static readonly SolidColorBrush DarkBgCardHover = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(24, 31, 46)));
+        private static readonly SolidColorBrush DarkBgSunken = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(9, 12, 18)));
+        private static readonly SolidColorBrush DarkBgPill = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(26, 34, 51)));
+        private static readonly SolidColorBrush DarkAccentAction = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
+        private static readonly SolidColorBrush DarkAccentActionFg = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(11, 14, 20)));
+        private static readonly SolidColorBrush DarkAccentActionHover = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
+        private static readonly SolidColorBrush DarkActiveStateBg = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(22, 42, 39)));
+
+        private static readonly SolidColorBrush LightBgBase = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(248, 250, 252)));
+        private static readonly SolidColorBrush LightBgSidebar = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
+        private static readonly SolidColorBrush LightBgCard = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
+        private static readonly SolidColorBrush LightBgCardHover = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
+        private static readonly SolidColorBrush LightBgSunken = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
+        private static readonly SolidColorBrush LightBgPill = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
+        private static readonly SolidColorBrush LightAccentAction = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(15, 23, 42)));
+        private static readonly SolidColorBrush LightAccentActionFg = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
+        private static readonly SolidColorBrush LightAccentActionHover = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(30, 41, 59)));
+        private static readonly SolidColorBrush LightActiveStateBg = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(209, 250, 229)));
         private static class FrozenTheme
         {
             public static SolidColorBrush Freeze(SolidColorBrush b) { if (b.CanFreeze) b.Freeze(); return b; }
@@ -232,12 +264,12 @@ namespace ZenithOptimizer
 
             if (isDark)
             {
-                Resources["BgBase"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(11, 14, 20)));
-                Resources["BgSidebar"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(14, 18, 27)));
-                Resources["BgCard"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(18, 23, 34)));
-                Resources["BgCardHover"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(24, 31, 46)));
-                Resources["BgSunken"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(9, 12, 18)));
-                Resources["BgPill"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(26, 34, 51)));
+                Resources["BgBase"] = DarkBgBase;
+                Resources["BgSidebar"] = DarkBgSidebar;
+                Resources["BgCard"] = DarkBgCard;
+                Resources["BgCardHover"] = DarkBgCardHover;
+                Resources["BgSunken"] = DarkBgSunken;
+                Resources["BgPill"] = DarkBgPill;
 
                 Resources["BorderSubtle"] = FrozenTheme.BorderSubtle;
                 Resources["BorderCard"] = FrozenTheme.BorderCard;
@@ -247,11 +279,11 @@ namespace ZenithOptimizer
                 Resources["TextSecondary"] = FrozenTheme.TextSecondary;
                 Resources["TextMuted"] = FrozenTheme.TextMuted;
 
-                Resources["AccentAction"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
-                Resources["AccentActionFg"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(11, 14, 20)));
-                Resources["AccentActionHover"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
+                Resources["AccentAction"] = DarkAccentAction;
+                Resources["AccentActionFg"] = DarkAccentActionFg;
+                Resources["AccentActionHover"] = DarkAccentActionHover;
 
-                Resources["ActiveStateBg"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(22, 42, 39)));
+                Resources["ActiveStateBg"] = DarkActiveStateBg;
                 Resources["ActiveStateBorder"] = FrozenTheme.EmeraldBrush;
                 Resources["ActiveStateText"] = FrozenTheme.TextPrimary;
 
@@ -262,12 +294,12 @@ namespace ZenithOptimizer
             }
             else
             {
-                Resources["BgBase"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(248, 250, 252)));
-                Resources["BgSidebar"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
-                Resources["BgCard"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
-                Resources["BgCardHover"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
-                Resources["BgSunken"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
-                Resources["BgPill"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
+                Resources["BgBase"] = LightBgBase;
+                Resources["BgSidebar"] = LightBgSidebar;
+                Resources["BgCard"] = LightBgCard;
+                Resources["BgCardHover"] = LightBgCardHover;
+                Resources["BgSunken"] = LightBgSunken;
+                Resources["BgPill"] = LightBgPill;
 
                 Resources["BorderSubtle"] = FrozenTheme.BorderSubtle;
                 Resources["BorderCard"] = FrozenTheme.BorderCard;
@@ -277,11 +309,11 @@ namespace ZenithOptimizer
                 Resources["TextSecondary"] = FrozenTheme.TextSecondary;
                 Resources["TextMuted"] = FrozenTheme.TextMuted;
 
-                Resources["AccentAction"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(15, 23, 42)));
-                Resources["AccentActionFg"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
-                Resources["AccentActionHover"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(30, 41, 59)));
+                Resources["AccentAction"] = LightAccentAction;
+                Resources["AccentActionFg"] = LightAccentActionFg;
+                Resources["AccentActionHover"] = LightAccentActionHover;
 
-                Resources["ActiveStateBg"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(209, 250, 229)));
+                Resources["ActiveStateBg"] = LightActiveStateBg;
                 Resources["ActiveStateBorder"] = FrozenTheme.EmeraldBrush;
                 Resources["ActiveStateText"] = FrozenTheme.TextPrimary;
 

@@ -21,6 +21,11 @@ namespace ZenithOptimizer.Services.Launcher
             }
         }
 
+        public static void WarmCache()
+        {
+            GetSteamLibraryPaths();
+        }
+
         public static bool IsSteamClientInstalled()
         {
             try
@@ -50,76 +55,76 @@ namespace ZenithOptimizer.Services.Launcher
                 {
                     return new List<string>(_cachedLibPaths);
                 }
-            }
 
-            var list = new List<string>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            try
-            {
-                string steamPath = null;
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam"))
+                var list = new List<string>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                try
                 {
-                    if (key != null)
+                    string steamPath = null;
+                    using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam"))
                     {
-                        object val = key.GetValue("SteamPath");
-                        if (val != null) steamPath = val.ToString().Replace('/', '\\');
-                    }
-                }
-
-                if (string.IsNullOrEmpty(steamPath) || !Directory.Exists(steamPath))
-                {
-                    steamPath = @"C:\Program Files (x86)\Steam";
-                }
-
-                if (Directory.Exists(steamPath))
-                {
-                    AddUniquePath(list, seen, steamPath);
-                    string vdfPath = Path.Combine(steamPath, @"steamapps\libraryfolders.vdf");
-                    if (File.Exists(vdfPath))
-                    {
-                        string[] lines = File.ReadAllLines(vdfPath);
-                        foreach (string line in lines)
+                        if (key != null)
                         {
-                            string trimmed = line.Trim();
-                            if (trimmed.StartsWith("\"path\"", StringComparison.OrdinalIgnoreCase))
+                            object val = key.GetValue("SteamPath");
+                            if (val != null) steamPath = val.ToString().Replace('/', '\\');
+                        }
+                    }
+
+                    bool steamDirExists = !string.IsNullOrEmpty(steamPath) && Directory.Exists(steamPath);
+                    if (!steamDirExists)
+                    {
+                        steamPath = @"C:\Program Files (x86)\Steam";
+                        steamDirExists = Directory.Exists(steamPath);
+                    }
+
+                    if (steamDirExists)
+                    {
+                        if (seen.Add(steamPath)) list.Add(steamPath);
+                        string vdfPath = Path.Combine(steamPath, @"steamapps\libraryfolders.vdf");
+                        if (File.Exists(vdfPath))
+                        {
+                            string[] lines = File.ReadAllLines(vdfPath);
+                            for (int i = 0; i < lines.Length; i++)
                             {
-                                int firstQuote = trimmed.IndexOf('"', 6);
-                                if (firstQuote >= 0)
+                                string trimmed = lines[i].Trim();
+                                if (trimmed.StartsWith("\"path\"", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    int secondQuote = trimmed.IndexOf('"', firstQuote + 1);
-                                    if (secondQuote > firstQuote)
+                                    int firstQuote = trimmed.IndexOf('"', 6);
+                                    if (firstQuote >= 0)
                                     {
-                                        string p = trimmed.Substring(firstQuote + 1, secondQuote - firstQuote - 1).Replace(@"\\", @"\");
-                                        AddUniquePath(list, seen, p);
+                                        int secondQuote = trimmed.IndexOf('"', firstQuote + 1);
+                                        if (secondQuote > firstQuote)
+                                        {
+                                            string p = trimmed.Substring(firstQuote + 1, secondQuote - firstQuote - 1).Replace(@"\\", @"\");
+                                            AddUniquePath(list, seen, p);
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                foreach (DriveInfo drive in DriveInfo.GetDrives())
-                {
-                    try
+                    foreach (DriveInfo drive in DriveInfo.GetDrives())
                     {
-                        if (drive.IsReady && drive.DriveType == DriveType.Fixed)
+                        try
                         {
-                            AddUniquePath(list, seen, Path.Combine(drive.RootDirectory.FullName, "SteamLibrary"));
-                            AddUniquePath(list, seen, Path.Combine(drive.RootDirectory.FullName, "Steam"));
-                            AddUniquePath(list, seen, Path.Combine(drive.RootDirectory.FullName, @"Program Files (x86)\Steam"));
+                            if (drive.IsReady && drive.DriveType == DriveType.Fixed)
+                            {
+                                string root = drive.RootDirectory.FullName;
+                                AddUniquePath(list, seen, Path.Combine(root, "SteamLibrary"));
+                                AddUniquePath(list, seen, Path.Combine(root, "Steam"));
+                                AddUniquePath(list, seen, Path.Combine(root, @"Program Files (x86)\Steam"));
+                            }
                         }
+                        catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
                     }
-                    catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
                 }
-            }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
 
-            lock (_libCacheLock)
-            {
-                _cachedLibPaths = new List<string>(list);
+                _cachedLibPaths = list;
                 _libCacheUtc = DateTime.UtcNow;
+                return new List<string>(list);
             }
-            return list;
         }
 
         public static bool DetectSteamGame(int steamAppId, out string detectedPath)

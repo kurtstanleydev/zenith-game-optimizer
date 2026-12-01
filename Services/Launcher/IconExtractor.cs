@@ -43,6 +43,10 @@ namespace ZenithOptimizer.Services.Launcher
 
         private static readonly Regex InstallLocationRegex = new Regex(@"""InstallLocation""\s*:\s*""([^""]+)""", RegexOptions.Compiled);
         private static readonly Regex LaunchExecutableRegex = new Regex(@"""LaunchExecutable""\s*:\s*""([^""]+)""", RegexOptions.Compiled);
+        private static readonly string[] CandidateSubfolders = new string[]
+        {
+            "bin", @"bin\win64", @"bin\x64", @"Binaries\Win64", @"Binaries\Win32", @"game\bin\win64", @"game\bin", "x64"
+        };
 
         private static readonly Dictionary<string, ImageSource> _iconCache = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, string> _resolvedPathCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -208,12 +212,14 @@ namespace ZenithOptimizer.Services.Launcher
         {
             try
             {
-                if (File.Exists(detectedPath) && (detectedPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || detectedPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)))
+                if (!File.Exists(detectedPath)) return detectedPath;
+
+                if (detectedPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || detectedPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
                 {
                     return detectedPath;
                 }
 
-                if (File.Exists(detectedPath) && detectedPath.EndsWith(".acf", StringComparison.OrdinalIgnoreCase))
+                if (detectedPath.EndsWith(".acf", StringComparison.OrdinalIgnoreCase))
                 {
                     string dir = Path.GetDirectoryName(detectedPath);
                     string installDir = null;
@@ -244,14 +250,9 @@ namespace ZenithOptimizer.Services.Launcher
                             string candidate = FindBestExecutable(rootExes);
                             if (!string.IsNullOrEmpty(candidate)) return candidate;
 
-                            string[] candidateSubfolders = new string[]
+                            for (int i = 0; i < CandidateSubfolders.Length; i++)
                             {
-                                "bin", @"bin\win64", @"bin\x64", @"Binaries\Win64", @"Binaries\Win32", @"game\bin\win64", @"game\bin", "x64"
-                            };
-
-                            for (int i = 0; i < candidateSubfolders.Length; i++)
-                            {
-                                string subPath = Path.Combine(commonDir, candidateSubfolders[i]);
+                                string subPath = Path.Combine(commonDir, CandidateSubfolders[i]);
                                 if (Directory.Exists(subPath))
                                 {
                                     string[] subExes = Directory.GetFiles(subPath, "*.exe", SearchOption.TopDirectoryOnly);
@@ -282,7 +283,7 @@ namespace ZenithOptimizer.Services.Launcher
                     }
                 }
 
-                if (File.Exists(detectedPath) && detectedPath.EndsWith(".item", StringComparison.OrdinalIgnoreCase))
+                if (detectedPath.EndsWith(".item", StringComparison.OrdinalIgnoreCase))
                 {
                     string json = File.ReadAllText(detectedPath);
                     Match mLoc = InstallLocationRegex.Match(json);

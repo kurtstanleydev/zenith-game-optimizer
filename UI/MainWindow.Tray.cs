@@ -14,7 +14,7 @@ namespace ZenithOptimizer
             try
             {
                 _notifyIcon = new System.Windows.Forms.NotifyIcon();
-                _notifyIcon.Text = "Zenith Game Optimizer";
+                _notifyIcon.Text = "Zenith Game Optimizer " + AppVersion;
                 _notifyIcon.Icon = GenerateTrayIcon();
                 _notifyIcon.Visible = true;
 
