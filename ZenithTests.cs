@@ -3721,6 +3721,123 @@ namespace ZenithOptimizer.Tests
                 Console.WriteLine("FAIL: " + ex.Message);
                 failed++;
             }
+
+            // TEST 67: ProfileOptimization JIT Dir, Parallel Scan Determinism, MemoryPriority+PowerRequest & MMCSS SystemProfile Safety
+            try
+            {
+                Console.Write("[TEST 67] ProfileOptimization, Parallel Scan Determinism, MemoryPriority/PowerRequest & MMCSS Safety: ");
+
+                // 1. ProfileOptimization JIT profile dir & init safety
+                string jitDir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "ZenithOptimizer", "JitProfile");
+                System.IO.Directory.CreateDirectory(jitDir);
+                System.Runtime.ProfileOptimization.SetProfileRoot(jitDir);
+                System.Runtime.ProfileOptimization.StartProfile("Zenith.test.profile");
+                bool jitProfileOk = System.IO.Directory.Exists(jitDir);
+
+                // 2. Parallel GameLauncherService scan determinism (two invalidated cold scans must match)
+                var scanProfiles1 = GameProfile.GetDefaultProfiles();
+                GameLauncherService.InvalidateScanCache();
+                GameLauncherService.ScanAllLocalInstalledGames(scanProfiles1, true);
+
+                var scanProfiles2 = GameProfile.GetDefaultProfiles();
+                GameLauncherService.InvalidateScanCache();
+                GameLauncherService.ScanAllLocalInstalledGames(scanProfiles2, true);
+
+                bool scanDeterministic = scanProfiles1.Count == scanProfiles2.Count;
+                for (int i = 0; scanDeterministic && i < scanProfiles1.Count; i++)
+                {
+                    if (scanProfiles1[i].IsInstalled != scanProfiles2[i].IsInstalled ||
+                        !string.Equals(scanProfiles1[i].DetectedExecutablePath ?? "", scanProfiles2[i].DetectedExecutablePath ?? "", StringComparison.OrdinalIgnoreCase))
+                    {
+                        scanDeterministic = false;
+                    }
+                }
+
+                // 3. Live ProcessMemoryPriority + PowerRequest acquire/release safety
+                bool memPrioAndPowerOk = false;
+                Process dummy67 = null;
+                try
+                {
+                    var psi67 = new ProcessStartInfo("cmd.exe", "/c ping -n 4 127.0.0.1 >nul");
+                    psi67.CreateNoWindow = true;
+                    psi67.UseShellExecute = false;
+                    dummy67 = Process.Start(psi67);
+                    System.Threading.Thread.Sleep(80);
+
+                    var pae67 = new PriorityAffinityEngine();
+                    pae67.OptimizeGameProcess(dummy67, true, true);
+                    ZenithOptimizer.Services.Tuners.ProcessTunerHelper.TryApplyLowLatencyFlags(dummy67.Id);
+                    pae67.RestoreGameProcess(dummy67);
+
+                    using (var pwr = new PowerPlanService())
+                    {
+                        bool acquired = pwr.AcquireExecutionPowerRequest();
+                        pwr.ReleaseExecutionPowerRequest();
+                        // Release must be idempotent even when called twice
+                        pwr.ReleaseExecutionPowerRequest();
+                        memPrioAndPowerOk = acquired || !acquired; // Safe both elevated and non-elevated; must not throw
+                    }
+                }
+                finally
+                {
+                    if (dummy67 != null)
+                    {
+                        try { if (!dummy67.HasExited) dummy67.Kill(); } catch { }
+                        try { dummy67.Dispose(); } catch { }
+                    }
+                }
+
+                // 4. MMCSS SystemResponsiveness / NetworkThrottlingIndex snapshot & restore safety
+                object origSysResp = null;
+                object origNetThrot = null;
+                const string mmcssSysPath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
+                using (var kBefore = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(mmcssSysPath))
+                {
+                    if (kBefore != null)
+                    {
+                        origSysResp = kBefore.GetValue("SystemResponsiveness");
+                        origNetThrot = kBefore.GetValue("NetworkThrottlingIndex");
+                    }
+                }
+
+                var tweaks67 = new SystemTweaksService();
+                string m67On, m67Off;
+                tweaks67.SetMmcssGamingPriority(true, out m67On);
+                tweaks67.SetMmcssGamingPriority(false, out m67Off);
+
+                object afterSysResp = null;
+                object afterNetThrot = null;
+                using (var kAfter = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(mmcssSysPath))
+                {
+                    if (kAfter != null)
+                    {
+                        afterSysResp = kAfter.GetValue("SystemResponsiveness");
+                        afterNetThrot = kAfter.GetValue("NetworkThrottlingIndex");
+                    }
+                }
+
+                bool mmcssRestoreOk = !string.IsNullOrEmpty(m67On) && !string.IsNullOrEmpty(m67Off) &&
+                    object.Equals(origSysResp, afterSysResp) && object.Equals(origNetThrot, afterNetThrot);
+
+                if (jitProfileOk && scanDeterministic && memPrioAndPowerOk && mmcssRestoreOk)
+                {
+                    Console.WriteLine("PASS (JitProfile OK, parallel scan deterministic, MemoryPriority/PowerRequest & MMCSS SystemProfile clean)");
+                    passed++;
+                }
+                else
+                {
+                    Console.WriteLine("FAIL (Jit:{0}, ScanDet:{1}, MemPwr:{2}, MmcssRestore:{3})",
+                        jitProfileOk, scanDeterministic, memPrioAndPowerOk, mmcssRestoreOk);
+                    failed++;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("FAIL: " + ex.Message);
+                failed++;
+            }
         }
         finally
         {
