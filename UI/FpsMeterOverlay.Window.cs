@@ -126,21 +126,21 @@ namespace ZenithOptimizer.UI
 
             _cardBorder = new Border
             {
-                Background = BrushBgLocked,
-                BorderBrush = BrushSlateBorder,
+                Background = BrushObsidianBg,
+                BorderBrush = BrushObsidianBorder,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(8, 4, 8, 4),
+                Padding = new Thickness(9, 4, 9, 4),
                 Cursor = _isClickThrough ? Cursors.Arrow : Cursors.SizeAll,
-                ToolTip = "Zenith FPS Meter • Drag to reposition",
-                Effect = new System.Windows.Media.Effects.DropShadowEffect
-                {
-                    Color = Colors.Black,
-                    Direction = 270,
-                    ShadowDepth = 2,
-                    Opacity = 0.5,
-                    BlurRadius = 6
-                }
+                ToolTip = "Zenith FPS Meter · Drag to position · Right-click for click-through"
+            };
+            _cardBorder.MouseEnter += (s, e) =>
+            {
+                if (!_isClickThrough) _cardBorder.BorderBrush = BrushObsidianBorderHover;
+            };
+            _cardBorder.MouseLeave += (s, e) =>
+            {
+                _cardBorder.BorderBrush = BrushObsidianBorder;
             };
 
             StackPanel panel = new StackPanel
@@ -153,10 +153,10 @@ namespace ZenithOptimizer.UI
             // Status LED dot
             _statusDot = new Ellipse
             {
-                Width = 7,
-                Height = 7,
+                Width = 6,
+                Height = 6,
                 Fill = BrushEmerald,
-                Margin = new Thickness(0, 0, 6, 0),
+                Margin = new Thickness(0, 0, 7, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
             panel.Children.Add(_statusDot);
@@ -166,9 +166,9 @@ namespace ZenithOptimizer.UI
             {
                 Text = "60 FPS",
                 FontSize = 11,
-                FontWeight = FontWeights.Bold,
+                FontWeight = FontWeights.SemiBold,
                 FontFamily = new FontFamily("Consolas, Segoe UI"),
-                Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+                Foreground = BrushTextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             };
             panel.Children.Add(_fpsText);
@@ -176,9 +176,9 @@ namespace ZenithOptimizer.UI
             // Separator
             panel.Children.Add(new TextBlock
             {
-                Text = " • ",
+                Text = " · ",
                 FontSize = 10,
-                Foreground = new SolidColorBrush(Color.FromArgb(140, 148, 163, 184)),
+                Foreground = BrushTextMuted,
                 VerticalAlignment = VerticalAlignment.Center
             });
 
@@ -188,7 +188,7 @@ namespace ZenithOptimizer.UI
                 Text = "16.6ms",
                 FontSize = 10,
                 FontFamily = new FontFamily("Consolas, Segoe UI"),
-                Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                Foreground = BrushTextSecondary,
                 VerticalAlignment = VerticalAlignment.Center
             };
             panel.Children.Add(_frameTimeText);
@@ -196,9 +196,9 @@ namespace ZenithOptimizer.UI
             // Separator
             panel.Children.Add(new TextBlock
             {
-                Text = " • ",
+                Text = " · ",
                 FontSize = 10,
-                Foreground = new SolidColorBrush(Color.FromArgb(140, 148, 163, 184)),
+                Foreground = BrushTextMuted,
                 VerticalAlignment = VerticalAlignment.Center
             });
 
@@ -208,7 +208,7 @@ namespace ZenithOptimizer.UI
                 Text = "1% 58",
                 FontSize = 9.5,
                 FontFamily = new FontFamily("Consolas, Segoe UI"),
-                Foreground = new SolidColorBrush(Color.FromArgb(200, 148, 163, 184)),
+                Foreground = BrushTextMuted,
                 VerticalAlignment = VerticalAlignment.Center
             };
             panel.Children.Add(_lowText);
@@ -273,6 +273,9 @@ namespace ZenithOptimizer.UI
 
                 int x = (int)Math.Round(clampedX);
                 int y = (int)Math.Round(clampedY);
+                if (x == _lastSavedX && y == _lastSavedY) return;
+                _lastSavedX = x;
+                _lastSavedY = y;
 
                 var s = OptimizationSettings.Load();
                 if (s != null)

@@ -3,12 +3,82 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using ZenithOptimizer.Models;
 using Ellipse = System.Windows.Shapes.Ellipse;
+using VectorPath = System.Windows.Shapes.Path;
 
 namespace ZenithOptimizer.UI.Library
 {
     public static partial class GameCardRenderer
     {
+        internal static Button CreateFavoriteButton(GameProfile profile, Brush textMuted, Action<GameProfile> onToggleFavorite)
+        {
+            VectorPath starPath = new VectorPath
+            {
+                Data = StarGeom,
+                Width = 12,
+                Height = 12,
+                Stretch = Stretch.Uniform,
+                Fill = profile.IsFavorite ? FavoriteBrush : Brushes.Transparent,
+                Stroke = profile.IsFavorite ? FavoriteBrush : textMuted,
+                StrokeThickness = 1.2,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+
+            Button favBtn = new Button
+            {
+                Content = starPath,
+                Background = Brushes.Transparent,
+                BorderBrush = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(2),
+                Margin = new Thickness(0, 0, 6, 0),
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = profile.IsFavorite ? "Remove from Favorites" : "Add to Favorites"
+            };
+            favBtn.Click += (s, e) =>
+            {
+                e.Handled = true;
+                if (onToggleFavorite != null) onToggleFavorite(profile);
+            };
+            return favBtn;
+        }
+
+        internal static Button CreateRemoveCustomButton(GameProfile profile, Func<string, object> findResource, Brush textMuted, Action<GameProfile> onRemoveCustom)
+        {
+            VectorPath cross = new VectorPath
+            {
+                Data = RemoveCrossGeom,
+                Width = 9,
+                Height = 9,
+                Stroke = textMuted,
+                StrokeThickness = 1.4,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Button removeBtn = new Button
+            {
+                Content = cross,
+                Style = (Style)findResource("GhostBtn"),
+                Width = 28,
+                Height = 28,
+                Padding = new Thickness(0),
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Remove custom game profile"
+            };
+            removeBtn.MouseEnter += (s, e) => { cross.Stroke = CrimsonBrush; };
+            removeBtn.MouseLeave += (s, e) => { cross.Stroke = textMuted; };
+            removeBtn.Click += (s, e) =>
+            {
+                e.Handled = true;
+                if (onRemoveCustom != null) onRemoveCustom(profile);
+            };
+            return removeBtn;
+        }
+
         public static Border CreateGripHandle(Func<string, object> findResource)
         {
             Border gripHandle = new Border
@@ -42,13 +112,18 @@ namespace ZenithOptimizer.UI.Library
             gripDots.RowDefinitions.Add(new RowDefinition { Height = new GridLength(3) });
             gripDots.RowDefinitions.Add(new RowDefinition { Height = new GridLength(4) });
 
+            SolidColorBrush textMutedBrush = (SolidColorBrush)findResource("TextMuted");
+            SolidColorBrush bgSunkenBrush = (SolidColorBrush)findResource("BgSunken");
+            SolidColorBrush borderSubtleBrush = (SolidColorBrush)findResource("BorderSubtle");
+            SolidColorBrush accentActionBrush = (SolidColorBrush)findResource("AccentAction");
+
             Action<int, int> addDot = (row, col) =>
             {
                 Ellipse dot = new Ellipse
                 {
                     Width = 3,
                     Height = 3,
-                    Fill = (SolidColorBrush)findResource("TextMuted"),
+                    Fill = textMutedBrush,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 };
@@ -64,12 +139,12 @@ namespace ZenithOptimizer.UI.Library
             gripHandle.Child = gripDots;
             gripHandle.MouseEnter += (s, e) =>
             {
-                gripHandle.Background = (SolidColorBrush)findResource("BgSunken");
-                gripHandle.BorderBrush = (SolidColorBrush)findResource("BorderSubtle");
+                gripHandle.Background = bgSunkenBrush;
+                gripHandle.BorderBrush = borderSubtleBrush;
                 foreach (UIElement child in gripDots.Children)
                 {
                     var el = child as Ellipse;
-                    if (el != null) el.Fill = (SolidColorBrush)findResource("AccentAction");
+                    if (el != null) el.Fill = accentActionBrush;
                 }
             };
             gripHandle.MouseLeave += (s, e) =>
@@ -79,7 +154,7 @@ namespace ZenithOptimizer.UI.Library
                 foreach (UIElement child in gripDots.Children)
                 {
                     var el = child as Ellipse;
-                    if (el != null) el.Fill = (SolidColorBrush)findResource("TextMuted");
+                    if (el != null) el.Fill = textMutedBrush;
                 }
             };
 
@@ -99,10 +174,25 @@ namespace ZenithOptimizer.UI.Library
                 monogram = "VAL";
                 accentColor = Color.FromRgb(244, 63, 94); // Rose
             }
+            else if (lower.Contains("bloodborne") || lower.Contains("blood born"))
+            {
+                monogram = "BB";
+                accentColor = Color.FromRgb(168, 85, 247); // Violet
+            }
+            else if (lower.Contains("black flag") || lower.Contains("ac4"))
+            {
+                monogram = "AC4";
+                accentColor = Color.FromRgb(14, 165, 233); // Caribbean Blue
+            }
             else if (lower.Contains("creed") || lower.Contains("unity"))
             {
                 monogram = "ACU";
                 accentColor = Color.FromRgb(245, 158, 11); // Amber
+            }
+            else if (lower.Contains("magic chess") || lower.Contains("mcgg"))
+            {
+                monogram = "MCGG";
+                accentColor = Color.FromRgb(16, 185, 129); // Emerald
             }
             else if (lower.Contains("league") || lower.Contains("lol"))
             {
@@ -141,6 +231,9 @@ namespace ZenithOptimizer.UI.Library
             }
         }
 
+        private static readonly Geometry EmptySearchGeom = FreezeGeom(Geometry.Parse("M 6,6 A 5,5 0 1,1 6,16 A 5,5 0 1,1 6,6 Z M 14,14 L 18,18"));
+        private static readonly Geometry EmptyGamepadGeom = FreezeGeom(Geometry.Parse("M 2,7 A 5,5 0 0,1 18,7 L 18,13 A 2,2 0 0,1 15,15 L 14,13 L 6,13 L 5,15 A 2,2 0 0,1 2,13 Z M 5,6 L 7,6 M 6,5 L 6,7 M 13,6 L 15,6"));
+
         public static Border CreateEmptyStateCard(string searchQuery, Func<string, object> findResource, Action onClearSearch, Action onScanRunning, Action onAddCustom)
         {
             Border emptyCard = new Border
@@ -169,7 +262,7 @@ namespace ZenithOptimizer.UI.Library
                     Margin = new Thickness(0, 0, 0, 10),
                     Child = new System.Windows.Shapes.Path
                     {
-                        Data = Geometry.Parse("M 6,6 A 5,5 0 1,1 6,16 A 5,5 0 1,1 6,6 Z M 14,14 L 18,18"),
+                        Data = EmptySearchGeom,
                         Stroke = (SolidColorBrush)findResource("TextMuted"),
                         StrokeThickness = 1.6,
                         HorizontalAlignment = HorizontalAlignment.Center,
@@ -178,17 +271,17 @@ namespace ZenithOptimizer.UI.Library
                 };
                 TextBlock emptySearchTitle = new TextBlock
                 {
-                    Text = string.Format("No Games Matching \"{0}\"", searchQuery),
+                    Text = string.Format("No games matching \"{0}\"", searchQuery),
                     FontSize = 13,
-                    FontWeight = FontWeights.Bold,
+                    FontWeight = FontWeights.SemiBold,
                     Foreground = (SolidColorBrush)findResource("TextPrimary"),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Margin = new Thickness(0, 0, 0, 4)
                 };
                 TextBlock emptySearchDesc = new TextBlock
                 {
-                    Text = "Check your search keyword, process name, or clear the filter to show all installed games.",
-                    FontSize = 11,
+                    Text = "Try another title or executable name, or clear the search filter.",
+                    FontSize = 11.5,
                     Foreground = (SolidColorBrush)findResource("TextSecondary"),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     TextWrapping = TextWrapping.Wrap,
@@ -196,9 +289,9 @@ namespace ZenithOptimizer.UI.Library
                 };
                 Button clearFilterBtn = new Button
                 {
-                    Content = "✕ Clear Search Filter",
+                    Content = "Clear Search",
                     Style = (Style)findResource("SecondaryBtn"),
-                    FontSize = 11,
+                    FontSize = 11.5,
                     Padding = new Thickness(14, 6, 14, 6),
                     HorizontalAlignment = HorizontalAlignment.Center
                 };
@@ -223,7 +316,7 @@ namespace ZenithOptimizer.UI.Library
                     Margin = new Thickness(0, 0, 0, 10),
                     Child = new System.Windows.Shapes.Path
                     {
-                        Data = Geometry.Parse("M 2,7 A 5,5 0 0,1 18,7 L 18,13 A 2,2 0 0,1 15,15 L 14,13 L 6,13 L 5,15 A 2,2 0 0,1 2,13 Z M 5,6 L 7,6 M 6,5 L 6,7 M 13,6 L 15,6"),
+                        Data = EmptyGamepadGeom,
                         Stroke = (SolidColorBrush)findResource("TextMuted"),
                         StrokeThickness = 1.4,
                         HorizontalAlignment = HorizontalAlignment.Center,
@@ -234,15 +327,15 @@ namespace ZenithOptimizer.UI.Library
                 {
                     Text = "No Installed Games Detected",
                     FontSize = 13,
-                    FontWeight = FontWeights.Bold,
+                    FontWeight = FontWeights.SemiBold,
                     Foreground = (SolidColorBrush)findResource("TextPrimary"),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Margin = new Thickness(0, 0, 0, 4)
                 };
                 TextBlock emptyDesc = new TextBlock
                 {
-                    Text = "Install supported titles or click below to discover active user processes or add custom game executables.",
-                    FontSize = 11,
+                    Text = "Scan running windows or add a custom game executable.",
+                    FontSize = 11.5,
                     Foreground = (SolidColorBrush)findResource("TextSecondary"),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     TextWrapping = TextWrapping.Wrap,

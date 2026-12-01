@@ -3,59 +3,66 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using ZenithOptimizer.Models;
+using Ellipse = System.Windows.Shapes.Ellipse;
+using VectorPath = System.Windows.Shapes.Path;
 
 namespace ZenithOptimizer.UI.Library
 {
     public static class GameMetricsDeckRenderer
     {
+        private static readonly SolidColorBrush ReadyBgBrush = Freeze(new SolidColorBrush(Color.FromArgb(20, 148, 163, 184)));
+        private static readonly SolidColorBrush ReadyBorderBrush = Freeze(new SolidColorBrush(Color.FromArgb(55, 148, 163, 184)));
+        private static readonly SolidColorBrush TimerBgBrush = Freeze(new SolidColorBrush(Color.FromArgb(22, 245, 158, 11)));
+        private static readonly SolidColorBrush TimerBorderBrush = Freeze(new SolidColorBrush(Color.FromArgb(65, 245, 158, 11)));
+        private static readonly FontFamily MonoFont = new FontFamily("Consolas, Segoe UI");
+
+        private static SolidColorBrush Freeze(SolidColorBrush b)
+        {
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
+
         public static Border CreateMetricsMatrixHeader(Func<string, object> findResource)
         {
             Border header = new Border
             {
-                Background = (SolidColorBrush)findResource("BgSunken"),
-                BorderBrush = (SolidColorBrush)findResource("BorderSubtle"),
+                Background = (Brush)findResource("BgSunken"),
+                BorderBrush = (Brush)findResource("BorderSubtle"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(12, 6, 12, 6),
+                Padding = new Thickness(12, 8, 12, 8),
                 Margin = new Thickness(0, 0, 0, 6)
             };
 
-            Grid grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.8, GridUnitType.Star) }); // Title & Icon
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) }); // Status
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) }); // FPS / Engine
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) }); // Kernel Pacing
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) }); // Network
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Actions
-
+            Grid grid = BuildColumnGrid();
+            Brush textMuted = (Brush)findResource("TextMuted");
             Action<string, int> addCol = (label, col) =>
             {
                 TextBlock tb = new TextBlock
                 {
                     Text = label,
-                    FontSize = 9.5,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = (SolidColorBrush)findResource("TextMuted"),
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = textMuted,
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 Grid.SetColumn(tb, col);
                 grid.Children.Add(tb);
             };
 
-            addCol("GAME & TITLE", 0);
+            addCol("TITLE", 0);
             addCol("STATUS", 1);
-            addCol("FPS / ENGINE", 2);
-            addCol("KERNEL PACING", 3);
-            addCol("NETWORK", 4);
+            addCol("PACING", 2);
+            addCol("TIMER", 3);
+            addCol("CATEGORY", 4);
 
             TextBlock actionTb = new TextBlock
             {
-                Text = "QUICK ACTIONS",
-                FontSize = 9.5,
-                FontWeight = FontWeights.Bold,
-                Foreground = (SolidColorBrush)findResource("TextMuted"),
+                Text = "ACTIONS",
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = textMuted,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 10, 0)
             };
@@ -66,6 +73,18 @@ namespace ZenithOptimizer.UI.Library
             return header;
         }
 
+        private static Grid BuildColumnGrid()
+        {
+            Grid grid = new Grid { Background = Brushes.Transparent };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.9, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            return grid;
+        }
+
         public static Border CreateGameProfileMetricsRow(
             GameProfile profile,
             Func<string, object> findResource,
@@ -73,82 +92,62 @@ namespace ZenithOptimizer.UI.Library
             Action<GameProfile> onToggleFavorite,
             Action<GameProfile, Button> onBoost,
             Func<GameProfile, Border> onBuildToolsPanel,
-            Action<Border, GameProfile> onAttachDragDrop)
+            Action<Border, GameProfile> onAttachDragDrop,
+            Action<GameProfile> onRemoveCustom = null)
         {
             string monogram;
-            Color accentColor;
-            GameCardRenderer.GetGameBadgeInfo(profile.Name, out monogram, out accentColor);
+            Color unusedAccent;
+            GameCardRenderer.GetGameBadgeInfo(profile.Name, out monogram, out unusedAccent);
+
+            Brush bgCard = (Brush)findResource("BgCard");
+            Brush bgCardHover = (Brush)findResource("BgCardHover");
+            Brush bgSunken = (Brush)findResource("BgSunken");
+            Brush borderCard = (Brush)findResource("BorderCard");
+            Brush borderStrong = (Brush)findResource("BorderStrong");
+            Brush borderSubtle = (Brush)findResource("BorderSubtle");
+            Brush textPrimary = (Brush)findResource("TextPrimary");
+            Brush textSecondary = (Brush)findResource("TextSecondary");
+            Brush textMuted = (Brush)findResource("TextMuted");
 
             Border row = new Border
             {
-                Background = (SolidColorBrush)findResource("BgCard"),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(70, accentColor.R, accentColor.G, accentColor.B)),
-                BorderThickness = new Thickness(3, 1, 1, 1),
+                Background = bgCard,
+                BorderBrush = profile.IsActive ? GameCardRenderer.ActiveAccentBrush : borderCard,
+                BorderThickness = profile.IsActive ? new Thickness(3, 1, 1, 1) : new Thickness(1),
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(12, 6, 12, 6),
-                Margin = new Thickness(0, 0, 0, 4),
+                Padding = new Thickness(12, 8, 12, 8),
+                Margin = new Thickness(0, 0, 0, 5),
                 Cursor = Cursors.Hand
             };
 
             row.MouseEnter += (s, e) =>
             {
-                row.BorderBrush = new SolidColorBrush(Color.FromArgb(180, accentColor.R, accentColor.G, accentColor.B));
-                row.Background = (SolidColorBrush)findResource("BgCardHover");
+                row.Background = bgCardHover;
+                if (!profile.IsActive) row.BorderBrush = borderStrong;
             };
             row.MouseLeave += (s, e) =>
             {
-                row.BorderBrush = new SolidColorBrush(Color.FromArgb(70, accentColor.R, accentColor.G, accentColor.B));
-                row.Background = (SolidColorBrush)findResource("BgCard");
-            };
-            row.MouseLeftButtonUp += (s, e) =>
-            {
-                if (onSpotlight != null) onSpotlight(profile);
+                row.Background = bgCard;
+                row.BorderBrush = profile.IsActive ? GameCardRenderer.ActiveAccentBrush : borderCard;
             };
 
             StackPanel rowContainer = new StackPanel();
+            Grid grid = BuildColumnGrid();
 
-            Grid grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.8, GridUnitType.Star) }); // Title & Icon
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) }); // Status
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) }); // FPS / Engine
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) }); // Kernel Pacing
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) }); // Network
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Actions
-
-            // Col 0: Grip + Favorite + Icon + Name
             StackPanel titleStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             Border deckGrip = GameCardRenderer.CreateGripHandle(findResource);
             deckGrip.Height = 22;
             deckGrip.Margin = new Thickness(0, 0, 6, 0);
             titleStack.Children.Add(deckGrip);
-
-            Button favBtn = new Button
-            {
-                Content = profile.IsFavorite ? "★" : "☆",
-                FontSize = 12,
-                Foreground = profile.IsFavorite ? new SolidColorBrush(Color.FromRgb(245, 158, 11)) : (SolidColorBrush)findResource("TextMuted"),
-                Background = Brushes.Transparent,
-                BorderBrush = Brushes.Transparent,
-                Padding = new Thickness(0),
-                Margin = new Thickness(0, 0, 6, 0),
-                Cursor = Cursors.Hand,
-                VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = profile.IsFavorite ? "Remove from Favorites" : "Add to Favorites"
-            };
-            favBtn.Click += (s, e) =>
-            {
-                e.Handled = true;
-                if (onToggleFavorite != null) onToggleFavorite(profile);
-            };
-            titleStack.Children.Add(favBtn);
+            titleStack.Children.Add(GameCardRenderer.CreateFavoriteButton(profile, textMuted, onToggleFavorite));
 
             Border iconBadge = new Border
             {
-                Width = 24,
-                Height = 24,
+                Width = 26,
+                Height = 26,
                 CornerRadius = new CornerRadius(5),
-                Background = new SolidColorBrush(Color.FromArgb(40, accentColor.R, accentColor.G, accentColor.B)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(80, accentColor.R, accentColor.G, accentColor.B)),
+                Background = bgSunken,
+                BorderBrush = borderSubtle,
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center
@@ -168,120 +167,123 @@ namespace ZenithOptimizer.UI.Library
             }
             else
             {
-                TextBlock monogramTxt = new TextBlock
+                iconBadge.Child = new TextBlock
                 {
                     Text = monogram.Length > 2 ? monogram.Substring(0, 2) : monogram,
-                    FontSize = 9,
+                    FontSize = 9.5,
                     FontWeight = FontWeights.Bold,
-                    Foreground = new SolidColorBrush(accentColor),
+                    Foreground = textPrimary,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                iconBadge.Child = monogramTxt;
             }
             titleStack.Children.Add(iconBadge);
-
-            TextBlock titleTxt = new TextBlock
+            titleStack.Children.Add(new TextBlock
             {
                 Text = profile.Name,
-                FontSize = 12,
+                FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = (SolidColorBrush)findResource("TextPrimary"),
+                Foreground = textPrimary,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            titleStack.Children.Add(titleTxt);
+            });
             Grid.SetColumn(titleStack, 0);
             grid.Children.Add(titleStack);
 
-            // Col 1: Status Pill
+            StackPanel statusContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (profile.IsActive)
+            {
+                statusContent.Children.Add(new Ellipse
+                {
+                    Width = 5,
+                    Height = 5,
+                    Fill = GameCardRenderer.ActiveAccentBrush,
+                    Margin = new Thickness(0, 0, 4, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            statusContent.Children.Add(new TextBlock
+            {
+                Text = profile.IsActive ? "ACTIVE" : "READY",
+                FontSize = 9,
+                FontWeight = FontWeights.Bold,
+                Foreground = profile.IsActive ? GameCardRenderer.ActiveAccentBrush : textSecondary
+            });
+
             Border statusPill = new Border
             {
-                Background = profile.IsActive ? new SolidColorBrush(Color.FromArgb(30, 16, 185, 129)) : new SolidColorBrush(Color.FromArgb(30, 100, 116, 139)),
-                BorderBrush = profile.IsActive ? new SolidColorBrush(Color.FromArgb(90, 16, 185, 129)) : new SolidColorBrush(Color.FromArgb(60, 100, 116, 139)),
+                Background = profile.IsActive ? GameCardRenderer.ActiveBgBrush : ReadyBgBrush,
+                BorderBrush = profile.IsActive ? GameCardRenderer.ActiveBorderBrush : ReadyBorderBrush,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(6, 2, 6, 2),
                 HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = statusContent
             };
-            TextBlock statusTxt = new TextBlock
-            {
-                Text = profile.IsActive ? "ACTIVE" : "READY",
-                FontSize = 8.5,
-                FontWeight = FontWeights.Bold,
-                Foreground = profile.IsActive ? new SolidColorBrush(Color.FromRgb(16, 185, 129)) : (SolidColorBrush)findResource("TextSecondary")
-            };
-            statusPill.Child = statusTxt;
             Grid.SetColumn(statusPill, 1);
             grid.Children.Add(statusPill);
 
-            // Col 2: FPS / Engine
-            string fpsDesc;
-            if (profile.Id == "roblox") fpsDesc = "240 FPS Native";
-            else if (profile.Id == "bluestacks") fpsDesc = "144 FPS DirectX";
-            else if (profile.Id == "valorant") fpsDesc = "DirectFlip Uncapped";
-            else if (profile.Id == "lol") fpsDesc = "DirectX Uncapped";
-            else if (profile.Id == "tekken7") fpsDesc = "60 FPS Fixed Sync";
-            else fpsDesc = profile.TargetPacing ?? "Optimized";
-
             TextBlock fpsTxt = new TextBlock
             {
-                Text = fpsDesc,
-                FontSize = 10,
-                FontFamily = new FontFamily("Consolas, Segoe UI"),
-                Foreground = (SolidColorBrush)findResource("TextSecondary"),
+                Text = profile.TargetPacing ?? "Optimized",
+                FontSize = 11,
+                FontFamily = MonoFont,
+                Foreground = textSecondary,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             Grid.SetColumn(fpsTxt, 2);
             grid.Children.Add(fpsTxt);
 
-            // Col 3: Kernel Pacing
             Border timerPill = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(20, 245, 158, 11)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(60, 245, 158, 11)),
+                Background = TimerBgBrush,
+                BorderBrush = TimerBorderBrush,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(5, 1, 5, 1),
+                Padding = new Thickness(6, 2, 6, 2),
                 HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = "0.500 ms",
+                    FontSize = 9.5,
+                    FontFamily = MonoFont,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = GameCardRenderer.FavoriteBrush
+                }
             };
-            TextBlock timerTxt = new TextBlock
-            {
-                Text = "0.500ms Timer",
-                FontSize = 8.5,
-                FontFamily = new FontFamily("Consolas, Segoe UI"),
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromRgb(245, 158, 11))
-            };
-            timerPill.Child = timerTxt;
             Grid.SetColumn(timerPill, 3);
             grid.Children.Add(timerPill);
 
-            // Col 4: Network / Latency
-            TextBlock netTxt = new TextBlock
+            TextBlock catTxt = new TextBlock
             {
-                Text = "Low-Latency QoS",
-                FontSize = 10,
-                Foreground = (SolidColorBrush)findResource("TextSecondary"),
-                VerticalAlignment = VerticalAlignment.Center
+                Text = profile.Category ?? "Game",
+                FontSize = 11,
+                Foreground = textSecondary,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
-            Grid.SetColumn(netTxt, 4);
-            grid.Children.Add(netTxt);
+            Grid.SetColumn(catTxt, 4);
+            grid.Children.Add(catTxt);
 
-            // Col 5: Quick Action Buttons
             StackPanel btnPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             Button actionBtn = new Button
             {
-                Content = profile.IsActive ? "Armed" : "1-Click Boost",
-                Style = profile.IsActive ? (Style)findResource("SecondaryBtn") : (Style)findResource("AccentBtn"),
-                Padding = new Thickness(10, 3, 10, 3),
-                FontSize = 9.5,
+                Content = profile.IsActive ? "Active" : "Boost",
+                Style = (Style)findResource(profile.IsActive ? "SecondaryBtn" : "AccentBtn"),
+                Padding = new Thickness(11, 4, 11, 4),
+                FontSize = 11,
                 Margin = new Thickness(0, 0, 6, 0),
                 Tag = profile
             };
+            if (profile.IsActive)
+            {
+                actionBtn.Background = GameCardRenderer.ActiveBgBrush;
+                actionBtn.BorderBrush = GameCardRenderer.ActiveAccentBrush;
+                actionBtn.Foreground = GameCardRenderer.ActiveAccentBrush;
+            }
             actionBtn.Click += (s, e) =>
             {
                 e.Handled = true;
@@ -290,19 +292,34 @@ namespace ZenithOptimizer.UI.Library
             btnPanel.Children.Add(actionBtn);
 
             Border toolsPanel = null;
+            bool isExpanded = false;
+            TextBlock toolsBtnText = new TextBlock { Text = "Tools", VerticalAlignment = VerticalAlignment.Center };
+            VectorPath toolsChevron = new VectorPath
+            {
+                Data = GameCardRenderer.ChevronDownGeom,
+                Stroke = textSecondary,
+                StrokeThickness = 1.4,
+                Width = 8,
+                Height = 6,
+                Margin = new Thickness(5, 1, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            StackPanel toolsBtnContent = new StackPanel { Orientation = Orientation.Horizontal };
+            toolsBtnContent.Children.Add(toolsBtnText);
+            toolsBtnContent.Children.Add(toolsChevron);
+
             Button toolsToggleBtn = new Button
             {
-                Content = "Tools ▼",
+                Content = toolsBtnContent,
                 Style = (Style)findResource("SecondaryBtn"),
-                FontSize = 9.5,
-                Padding = new Thickness(8, 3, 8, 3)
+                FontSize = 11,
+                Padding = new Thickness(9, 4, 9, 4)
             };
-            toolsToggleBtn.Click += (s, e) =>
+
+            Action toggleTools = () =>
             {
-                e.Handled = true;
                 if (toolsPanel == null)
                 {
-                    toolsToggleBtn.Content = "Loading...";
                     if (onBuildToolsPanel != null) toolsPanel = onBuildToolsPanel(profile);
                     if (toolsPanel == null) return;
                     toolsPanel.Tag = "ToolsPanel";
@@ -310,80 +327,31 @@ namespace ZenithOptimizer.UI.Library
                     toolsPanel.MaxHeight = 0;
                     toolsPanel.Visibility = Visibility.Visible;
                     rowContainer.Children.Add(toolsPanel);
-
-                    toolsPanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                    double targetHeight = Math.Max(100, toolsPanel.DesiredSize.Height);
-
-                    var openHeightAnim = new DoubleAnimation(0.0, targetHeight, new Duration(TimeSpan.FromMilliseconds(220)))
-                    {
-                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-                    };
-                    var openFadeAnim = new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(180)))
-                    {
-                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-                    };
-                    openHeightAnim.Completed += (asender, aargs) =>
-                    {
-                        toolsPanel.MaxHeight = double.PositiveInfinity;
-                    };
-                    toolsPanel.BeginAnimation(FrameworkElement.MaxHeightProperty, openHeightAnim);
-                    toolsPanel.BeginAnimation(UIElement.OpacityProperty, openFadeAnim);
-
-                    toolsToggleBtn.Content = "Close ▲";
+                    GameCardRenderer.ExpandToolsPanel(toolsPanel, toolsBtnText, toolsChevron, ref isExpanded);
                     return;
                 }
+                if (isExpanded) GameCardRenderer.CollapseToolsPanel(toolsPanel, toolsBtnText, toolsChevron, ref isExpanded);
+                else GameCardRenderer.ExpandToolsPanel(toolsPanel, toolsBtnText, toolsChevron, ref isExpanded);
+            };
 
-                bool isExpanded = (toolsToggleBtn.Content as string) == "Close ▲" || (toolsToggleBtn.Content as string) == "Close";
-                if (isExpanded)
-                {
-                    toolsToggleBtn.Content = "Tools ▼";
-                    double currentH = toolsPanel.ActualHeight > 0 ? toolsPanel.ActualHeight : 120;
-                    toolsPanel.MaxHeight = currentH;
-
-                    var closeHeightAnim = new DoubleAnimation(currentH, 0.0, new Duration(TimeSpan.FromMilliseconds(180)))
-                    {
-                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-                    };
-                    var closeFadeAnim = new DoubleAnimation(toolsPanel.Opacity, 0.0, new Duration(TimeSpan.FromMilliseconds(140)))
-                    {
-                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-                    };
-                    closeHeightAnim.Completed += (cs, ce) =>
-                    {
-                        if ((toolsToggleBtn.Content as string) == "Tools ▼")
-                        {
-                            toolsPanel.Visibility = Visibility.Collapsed;
-                        }
-                    };
-                    toolsPanel.BeginAnimation(FrameworkElement.MaxHeightProperty, closeHeightAnim);
-                    toolsPanel.BeginAnimation(UIElement.OpacityProperty, closeFadeAnim);
-                }
-                else
-                {
-                    toolsToggleBtn.Content = "Close ▲";
-                    toolsPanel.Visibility = Visibility.Visible;
-                    toolsPanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                    double targetHeight = Math.Max(100, toolsPanel.DesiredSize.Height);
-
-                    var openHeightAnim = new DoubleAnimation(0.0, targetHeight, new Duration(TimeSpan.FromMilliseconds(220)))
-                    {
-                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-                    };
-                    var openFadeAnim = new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(180)))
-                    {
-                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-                    };
-                    openHeightAnim.Completed += (asender, aargs) =>
-                    {
-                        toolsPanel.MaxHeight = double.PositiveInfinity;
-                    };
-                    toolsPanel.BeginAnimation(FrameworkElement.MaxHeightProperty, openHeightAnim);
-                    toolsPanel.BeginAnimation(UIElement.OpacityProperty, openFadeAnim);
-                }
+            toolsToggleBtn.Click += (s, e) =>
+            {
+                e.Handled = true;
+                toggleTools();
             };
             btnPanel.Children.Add(toolsToggleBtn);
+
+            if (profile.IsCustom && onRemoveCustom != null)
+            {
+                Button rmBtn = GameCardRenderer.CreateRemoveCustomButton(profile, findResource, textMuted, onRemoveCustom);
+                rmBtn.Width = 24;
+                rmBtn.Height = 24;
+                btnPanel.Children.Add(rmBtn);
+            }
+
             Grid.SetColumn(btnPanel, 5);
             grid.Children.Add(btnPanel);
+            grid.MouseLeftButtonUp += (s, e) => { toggleTools(); };
 
             rowContainer.Children.Add(grid);
             row.Child = rowContainer;

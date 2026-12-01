@@ -12,7 +12,7 @@ namespace ZenithOptimizer
     {
         private void PopulateCompetitiveGameTools(GameProfile profile, WrapPanel toolsGrid, TextBlock statusLabel)
         {
-            if (profile.Id == "valorant")
+            if (profile.Id == "valo" || profile.Id == "valorant")
             {
                 toolsGrid.Children.Add(CreateToolButton("Fix Alt+Tab Black Screen (DirectFlip)", () =>
                 {
@@ -128,7 +128,7 @@ namespace ZenithOptimizer
                 }, true, "Sets cs2.exe scheduler priority to High",
                 () => _toolActiveStates.ContainsKey("High Scheduling Priority") && _toolActiveStates["High Scheduling Priority"]));
             }
-            else if (profile.Id == "acunity")
+            else if (profile.Id == "acu" || profile.Id == "acunity")
             {
                 toolsGrid.Children.Add(CreateToolButton("AnvilNext High Thread Priority", () =>
                 {
@@ -172,6 +172,108 @@ namespace ZenithOptimizer
                     statusLabel.Text = "Windows standard timer resolution restored";
                     Log(statusLabel.Text);
                 }));
+            }
+            else if (profile.Id == "bloodborne")
+            {
+                toolsGrid.Children.Add(CreateToolButton("0.500ms Multimedia Timer", () =>
+                {
+                    _monitorService.TimerEngine.EnableHighResolution();
+                    statusLabel.Text = "Kernel timer locked to 0.500ms precision for parry and dodge timing";
+                    Log(statusLabel.Text);
+                }, true, "Locks 0.500ms kernel timer for microsecond input polling and frame pacing",
+                () => _monitorService.TimerEngine.IsHighResolutionActive,
+                () =>
+                {
+                    _monitorService.TimerEngine.RestoreResolution();
+                    statusLabel.Text = "Standard timer resolution restored";
+                    Log(statusLabel.Text);
+                }));
+
+                toolsGrid.Children.Add(CreateToolButton("Elevate bb-probe Process Priority", () =>
+                {
+                    string msg;
+                    _monitorService.ForceOptimizeGame(profile, true, out msg);
+                    statusLabel.Text = msg;
+                    Log(msg);
+                }, true, "Elevates bb-probe.exe thread priority in Windows scheduler for stable 60 FPS"));
+
+                toolsGrid.Children.Add(CreateToolButton("Dedicated GPU Preference", () =>
+                {
+                    string msg;
+                    string bbExe = !string.IsNullOrEmpty(profile.DetectedExecutablePath) && profile.DetectedExecutablePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                        ? profile.DetectedExecutablePath
+                        : @"C:\Games\Bloodborne\bbport-windows\Bloodborne.exe";
+                    _monitorService.GameTuner.ForceDedicatedGpuForGame(bbExe, out msg);
+                    statusLabel.Text = msg;
+                    Log(msg);
+                }, true, "Enforces high-performance discrete GPU in Windows Graphics Preferences"));
+            }
+            else if (profile.Id == "ac4bf")
+            {
+                toolsGrid.Children.Add(CreateToolButton("0.500ms Multimedia Timer", () =>
+                {
+                    _monitorService.TimerEngine.EnableHighResolution();
+                    statusLabel.Text = "Kernel timer locked to 0.500ms precision for naval combat";
+                    Log(statusLabel.Text);
+                }, true, "Locks 0.500ms kernel timer for smooth Caribbean frame pacing",
+                () => _monitorService.TimerEngine.IsHighResolutionActive,
+                () =>
+                {
+                    _monitorService.TimerEngine.RestoreResolution();
+                    statusLabel.Text = "Standard timer resolution restored";
+                    Log(statusLabel.Text);
+                }));
+
+                toolsGrid.Children.Add(CreateToolButton("High Process Priority (AC4BFSP)", () =>
+                {
+                    string msg;
+                    _monitorService.ForceOptimizeGame(profile, true, out msg);
+                    statusLabel.Text = msg;
+                    Log(msg);
+                }, true, "Elevates AC4BFSP.exe thread priority in Windows scheduler"));
+
+                toolsGrid.Children.Add(CreateToolButton("Dedicated GPU Preference", () =>
+                {
+                    string msg;
+                    string ac4Exe = !string.IsNullOrEmpty(profile.DetectedExecutablePath) && profile.DetectedExecutablePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                        ? profile.DetectedExecutablePath
+                        : @"C:\Games\Assassins's Creed 4 - Black Flag\AC4BFSP.exe";
+                    _monitorService.GameTuner.ForceDedicatedGpuForGame(ac4Exe, out msg);
+                    statusLabel.Text = msg;
+                    Log(msg);
+                }, true, "Enforces high-performance discrete GPU in Windows Graphics Preferences"));
+            }
+            else if (profile.Id == "magicchess")
+            {
+                toolsGrid.Children.Add(CreateToolButton("0.500ms Multimedia Timer", () =>
+                {
+                    _monitorService.TimerEngine.EnableHighResolution();
+                    statusLabel.Text = "0.500ms precision timer active for synergy cast timing";
+                    Log(statusLabel.Text);
+                }, true, "Locks 0.500ms multimedia timer for instantaneous turn and animation response",
+                () => _monitorService.TimerEngine.IsHighResolutionActive,
+                () =>
+                {
+                    _monitorService.TimerEngine.RestoreResolution();
+                    statusLabel.Text = "Standard timer resolution restored";
+                    Log(statusLabel.Text);
+                }));
+
+                toolsGrid.Children.Add(CreateToolButton("Unity Engine Scheduling Priority", () =>
+                {
+                    string msg;
+                    _monitorService.ForceOptimizeGame(profile, true, out msg);
+                    statusLabel.Text = msg;
+                    Log(msg);
+                }, true, "Elevates MagicChessGoGo.exe thread priority in Windows scheduler"));
+
+                toolsGrid.Children.Add(CreateToolButton("Trim Inactive Memory", () =>
+                {
+                    _monitorService.MemoryService.TrimSelfMemory();
+                    long freed = _monitorService.MemoryService.PurgeSafeBackgroundMemory();
+                    statusLabel.Text = string.Format("Trimmed {0:N0} MB of inactive background memory.", freed / (1024 * 1024));
+                    Log(statusLabel.Text);
+                }, true, "Flushes standby memory pages to eliminate Unity garbage collection hitching"));
             }
             else if (profile.Id == "minecraft")
             {

@@ -29,8 +29,10 @@ namespace ZenithOptimizer
         private const string EventName = @"Local\ZenithGameOptimizer_ShowWindow_Event";
 
         private static Mutex _singleInstanceMutex;
+        private static bool _ownsMutex;
         private static EventWaitHandle _showWindowEvent;
         private static RegisteredWaitHandle _registeredWaitHandle;
+        private static readonly object _errorLogLock = new object();
         public const string ShowWindowMessageName = "ZenithGameOptimizer_ShowWindow_Message";
 
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
@@ -92,15 +94,18 @@ namespace ZenithOptimizer
             try
             {
                 _singleInstanceMutex = new Mutex(true, MutexName, out createdNew);
+                _ownsMutex = createdNew;
             }
             catch (AbandonedMutexException)
             {
                 createdNew = true;
+                _ownsMutex = true;
             }
             catch (Exception ex)
             {
                 Debug.WriteLine("[App] SingleInstanceMutex: " + ex.Message);
                 createdNew = false;
+                _ownsMutex = false;
             }
 
             if (!createdNew)
@@ -117,8 +122,7 @@ namespace ZenithOptimizer
                     EventWaitHandle evt;
                     if (EventWaitHandle.TryOpenExisting(EventName, out evt))
                     {
-                        evt.Set();
-                        evt.Close();
+                        using (evt) { evt.Set(); }
                     }
 
                     restored = BringExistingInstanceToFront();
@@ -140,7 +144,12 @@ namespace ZenithOptimizer
 
                 if (restored)
                 {
-                    // Existing instance window was found and restored to front! Exit duplicate.
+                    // Existing instance window was found and restored to front! Close handle and exit duplicate.
+                    if (_singleInstanceMutex != null)
+                    {
+                        try { _singleInstanceMutex.Close(); } catch (Exception exClose) { Debug.WriteLine("[App] Mutex close: " + exClose.Message); }
+                        _singleInstanceMutex = null;
+                    }
                     Environment.Exit(0);
                     return;
                 }
@@ -150,19 +159,25 @@ namespace ZenithOptimizer
                 // Self-Healing: Terminate the headless zombie process so the user is NEVER locked out!
                 try
                 {
-                    Process cur = Process.GetCurrentProcess();
-                    foreach (Process p in Process.GetProcessesByName(cur.ProcessName))
+                    using (Process cur = Process.GetCurrentProcess())
                     {
-                        if (p.Id != cur.Id)
+                        foreach (Process p in Process.GetProcessesByName(cur.ProcessName))
                         {
                             try
                             {
-                                p.Kill();
-                                p.WaitForExit(800);
+                                if (p.Id != cur.Id)
+                                {
+                                    p.Kill();
+                                    p.WaitForExit(800);
+                                }
                             }
                             catch (Exception exKill)
                             {
                                 Debug.WriteLine("[App] Kill zombie: " + exKill.Message);
+                            }
+                            finally
+                            {
+                                p.Dispose();
                             }
                         }
                     }
@@ -170,9 +185,18 @@ namespace ZenithOptimizer
                     // Release old mutex handle and reacquire clean ownership
                     if (_singleInstanceMutex != null)
                     {
-                        try { _singleInstanceMutex.Close(); } catch { }
+                        try { _singleInstanceMutex.Close(); } catch (Exception exClose) { Debug.WriteLine("[App] Mutex close: " + exClose.Message); }
+                        _singleInstanceMutex = null;
                     }
-                    _singleInstanceMutex = new Mutex(true, MutexName, out createdNew);
+                    try
+                    {
+                        _singleInstanceMutex = new Mutex(true, MutexName, out createdNew);
+                        _ownsMutex = createdNew;
+                    }
+                    catch (AbandonedMutexException)
+                    {
+                        _ownsMutex = true;
+                    }
                 }
                 catch (Exception exRecover)
                 {
@@ -219,30 +243,31 @@ namespace ZenithOptimizer
 
             AppDomain.CurrentDomain.UnhandledException += (s, args) =>
             {
-                try
-                {
-                    File.AppendAllText(ErrorLogPath, string.Format("[{0}] [AppDomain] {1}\r\n", DateTime.Now, args.ExceptionObject));
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine("[App] UnhandledException log failed: " + ex.Message);
-                }
+                LogFatalError("[AppDomain] " + args.ExceptionObject);
             };
 
             DispatcherUnhandledException += (s, args) =>
             {
-                try
-                {
-                    File.AppendAllText(ErrorLogPath, string.Format("[{0}] [Dispatcher] {1}\r\n", DateTime.Now, args.Exception));
-                    args.Handled = true; // Prevent app shutdown
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine("[App] DispatcherUnhandledException log failed: " + ex.Message);
-                }
+                LogFatalError("[Dispatcher] " + args.Exception);
+                args.Handled = true;
             };
 
             base.OnStartup(e);
+        }
+
+        private static void LogFatalError(string entry)
+        {
+            try
+            {
+                lock (_errorLogLock)
+                {
+                    File.AppendAllText(ErrorLogPath, string.Format("[{0}] {1}\r\n", DateTime.Now, entry));
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[App] Error log write failed: " + ex.Message);
+            }
         }
 
         protected override void OnExit(ExitEventArgs e)
@@ -261,7 +286,12 @@ namespace ZenithOptimizer
                 }
                 if (_singleInstanceMutex != null)
                 {
-                    _singleInstanceMutex.ReleaseMutex();
+                    if (_ownsMutex)
+                    {
+                        try { _singleInstanceMutex.ReleaseMutex(); }
+                        catch (Exception exRel) { Debug.WriteLine("[App] Mutex release: " + exRel.Message); }
+                        _ownsMutex = false;
+                    }
                     _singleInstanceMutex.Close();
                     _singleInstanceMutex = null;
                 }
@@ -279,17 +309,20 @@ namespace ZenithOptimizer
             bool broughtToFront = false;
             try
             {
-                Process current = Process.GetCurrentProcess();
-                foreach (Process proc in Process.GetProcessesByName(current.ProcessName))
+                using (Process current = Process.GetCurrentProcess())
                 {
-                    if (proc.Id == current.Id) continue;
-
-                    // If existing process is frozen / not responding, kill it immediately!
-                    if (!proc.Responding)
+                    foreach (Process proc in Process.GetProcessesByName(current.ProcessName))
+                {
+                    try
                     {
-                        try { proc.Kill(); } catch { }
-                        continue;
-                    }
+                        if (proc.Id == current.Id) continue;
+
+                        // If existing process is frozen / not responding, kill it immediately!
+                        if (!proc.Responding)
+                        {
+                            try { proc.Kill(); } catch (Exception exKill) { Debug.WriteLine("[App] Kill unresponsive: " + exKill.Message); }
+                            continue;
+                        }
 
                     AllowSetForegroundWindow(proc.Id);
 
@@ -324,15 +357,21 @@ namespace ZenithOptimizer
                             return true;
                         }, IntPtr.Zero);
 
-                        if (foundHwnd != IntPtr.Zero)
-                        {
-                            ShowWindow(foundHwnd, SW_SHOW);
-                            ShowWindow(foundHwnd, SW_RESTORE);
-                            SetForegroundWindow(foundHwnd);
-                            broughtToFront = true;
-                            break;
+                            if (foundHwnd != IntPtr.Zero)
+                            {
+                                ShowWindow(foundHwnd, SW_SHOW);
+                                ShowWindow(foundHwnd, SW_RESTORE);
+                                SetForegroundWindow(foundHwnd);
+                                broughtToFront = true;
+                                break;
+                            }
                         }
                     }
+                    finally
+                    {
+                        proc.Dispose();
+                    }
+                }
                 }
             }
             catch (Exception ex)

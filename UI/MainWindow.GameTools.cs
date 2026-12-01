@@ -22,9 +22,9 @@ namespace ZenithOptimizer
                 Background = FrozenTheme.ToolsPanelBg,
                 BorderBrush = FrozenTheme.BorderSubtle,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
+                CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(14, 12, 14, 12),
-                Margin = new Thickness(0, 8, 0, 2),
+                Margin = new Thickness(0, 12, 0, 0),
                 Visibility = Visibility.Collapsed
             };
 
@@ -32,8 +32,8 @@ namespace ZenithOptimizer
 
             TextBlock statusLabel = new TextBlock()
             {
-                Text = "Genuine OS & Hardware Optimizations - Safe & Zero-Drawback",
-                FontSize = 11,
+                Text = "Select an optimization to apply or toggle.",
+                FontSize = 11.5,
                 Foreground = FrozenTheme.TextSecondary,
                 Margin = new Thickness(0, 0, 0, 10),
                 TextWrapping = TextWrapping.Wrap
@@ -56,23 +56,23 @@ namespace ZenithOptimizer
                 }, true, "Enforces high-performance discrete GPU in Windows Graphics Preferences",
                 () => _toolActiveStates.ContainsKey("Force Discrete GPU") && _toolActiveStates["Force Discrete GPU"]));
 
-                toolsGrid.Children.Add(CreateToolButton("Bypass DWM Fullscreen Hooks", () =>
+                toolsGrid.Children.Add(CreateToolButton("DirectFlip High-DPI Presentation", () =>
                 {
                     string msg;
-                    _monitorService.BlueStacksService.OptimizeForMobileLegends(out msg);
+                    Services.Tuners.TunerHelper.SetWindowsFullscreenOptimizationBypass(@"C:\Program Files\BlueStacks_nxt\HD-Player.exe", out msg);
                     statusLabel.Text = msg;
                     Log(msg);
-                }, true, "Disables Fullscreen Optimizations to bypass DWM latency",
-                () => _toolActiveStates.ContainsKey("Bypass DWM Fullscreen Hooks") && _toolActiveStates["Bypass DWM Fullscreen Hooks"]));
+                }, true, "Enables DirectFlip presentation and high-DPI scaling for crisp Win11 Alt+Tab behavior",
+                () => _toolActiveStates.ContainsKey("DirectFlip High-DPI Presentation") && _toolActiveStates["DirectFlip High-DPI Presentation"]));
 
-                toolsGrid.Children.Add(CreateToolButton("High Process Priority (IFEO)", () =>
+                toolsGrid.Children.Add(CreateToolButton("High I/O Priority (IFEO)", () =>
                 {
                     string msg;
-                    _monitorService.BlueStacksService.OptimizeForMobileLegends(out msg);
-                    statusLabel.Text = "IFEO High CPU Priority active for HD-Player.exe";
-                    Log(statusLabel.Text);
-                }, true, "Locks HD-Player.exe to High CPU priority in registry for stutter-free teamfights",
-                () => _toolActiveStates.ContainsKey("High Process Priority (IFEO)") && _toolActiveStates["High Process Priority (IFEO)"]));
+                    _monitorService.GameTuner.ElevateBlueStacksIoPriority(out msg);
+                    statusLabel.Text = msg;
+                    Log(msg);
+                }, true, "Elevates HD-Player.exe I/O priority in registry for faster asset streaming",
+                () => _toolActiveStates.ContainsKey("High I/O Priority (IFEO)") && _toolActiveStates["High I/O Priority (IFEO)"]));
 
                 toolsGrid.Children.Add(CreateToolButton("0.500ms Kernel Timer", () =>
                 {
@@ -166,7 +166,11 @@ namespace ZenithOptimizer
                     Log(statusLabel.Text);
                 }));
 
-                Action<bool> onFpsLockState = (unlocked) =>
+                if (_fpsLockStateHandler != null)
+                {
+                    FpsMeterOverlay.Instance.OnLockStateChanged -= _fpsLockStateHandler;
+                }
+                _fpsLockStateHandler = (unlocked) =>
                 {
                     Dispatcher.BeginInvoke((Action)(() =>
                     {
@@ -176,7 +180,7 @@ namespace ZenithOptimizer
                         }
                     }));
                 };
-                FpsMeterOverlay.Instance.OnLockStateChanged += onFpsLockState;
+                FpsMeterOverlay.Instance.OnLockStateChanged += _fpsLockStateHandler;
 
                 toolsGrid.Children.Add(CreateToolButton("Auction Sweet-Spot Sniper HUD", () =>
                 {

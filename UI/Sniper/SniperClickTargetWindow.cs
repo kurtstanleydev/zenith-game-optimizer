@@ -25,6 +25,9 @@ namespace ZenithOptimizer.UI.Sniper
         private const int WS_EX_TRANSPARENT = 0x00000020;
         private const int WS_EX_NOACTIVATE = 0x08000000;
 
+        private static readonly SolidColorBrush HitSurface = SniperHudControls.Freeze(Color.FromArgb(1, 0, 0, 0));
+        private static readonly SolidColorBrush RingFill = SniperHudControls.Freeze(Color.FromArgb(24, 59, 130, 246));
+
         private Window _window;
         private bool _isLocked = true;
 
@@ -74,16 +77,16 @@ namespace ZenithOptimizer.UI.Sniper
             {
                 Width = 36,
                 Height = 36,
-                Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0))
+                Background = HitSurface
             };
 
             Ellipse clickRing = new Ellipse
             {
                 Width = 30,
                 Height = 30,
-                Stroke = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+                Stroke = SniperHudControls.Blue,
                 StrokeThickness = 1.5,
-                Fill = new SolidColorBrush(Color.FromArgb(20, 56, 189, 248)),
+                Fill = RingFill,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
@@ -95,7 +98,7 @@ namespace ZenithOptimizer.UI.Sniper
                 Text = "BID",
                 FontSize = 8.5,
                 FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+                Foreground = SniperHudControls.Blue,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false

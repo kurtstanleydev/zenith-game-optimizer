@@ -1,7 +1,12 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using ZenithOptimizer.Models;
 using ZenithOptimizer.Services;
@@ -10,6 +15,48 @@ namespace ZenithOptimizer
 {
     public partial class MainWindow : Window
     {
+        private int _isScanningGames = 0;
+
+        private void RefreshInstalledGamesAsync(bool forceRefresh, bool showToast)
+        {
+            if (_monitorService == null) return;
+            if (Interlocked.CompareExchange(ref _isScanningGames, 1, 0) != 0) return;
+
+            var snapshot = new List<GameProfile>(_monitorService.Profiles);
+            Task.Run(() =>
+            {
+                try
+                {
+                    GameLauncherService.ScanAllLocalInstalledGames(snapshot, forceRefresh);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine("[MainWindow.CustomGames] Async scan error: " + ex.Message);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _isScanningGames, 0);
+                    if (Dispatcher != null && !Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    {
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            PopulateGameProfiles();
+                            if (showToast)
+                            {
+                                ShowNotificationBanner("Game library rescanned", "emerald");
+                            }
+                            _monitorService.MemoryService.TrimSelfMemory();
+                        }));
+                    }
+                }
+            });
+        }
+
+        private void BtnRescanGames_Click(object sender, RoutedEventArgs e)
+        {
+            RefreshInstalledGamesAsync(true, true);
+        }
+
         private void BtnDetectGames_Click(object sender, RoutedEventArgs e)
         {
             if (PnlDiscoveredList == null || _monitorService == null) return;
@@ -20,7 +67,7 @@ namespace ZenithOptimizer
             {
                 TextBlock none = new TextBlock
                 {
-                    Text = "No active user windows found. Launch your game and click detect again.",
+                    Text = "No active user windows found. Launch your game and click Scan Apps again.",
                     FontSize = 11,
                     Foreground = (SolidColorBrush)FindResource("TextSecondary"),
                     Margin = new Thickness(0, 4, 0, 4)
@@ -77,10 +124,16 @@ namespace ZenithOptimizer
                     addBtn.Click += (btnSender, btnArgs) =>
                     {
                         var targetApp = (RunningAppInfo)((Button)btnSender).Tag;
-                        _monitorService.AddCustomProfile(targetApp.WindowTitle, targetApp.ProcessName, "User Game");
+                        string exePath = TryResolveProcessPath(targetApp.ProcessId);
+                        var added = _monitorService.AddAndPersistCustomProfile(targetApp.WindowTitle, targetApp.ProcessName, "User Game", exePath);
+                        if (added != null && !string.IsNullOrEmpty(exePath))
+                        {
+                            ExtractCustomIconAsync(added, exePath);
+                        }
                         PopulateGameProfiles();
                         if (PnlDiscoveredApps != null) PnlDiscoveredApps.Visibility = Visibility.Collapsed;
                         Log("Added detected game: " + targetApp.WindowTitle + " (" + targetApp.ProcessName + ".exe)");
+                        ShowNotificationBanner("Added " + targetApp.WindowTitle, "emerald");
                     };
                     Grid.SetColumn(addBtn, 1);
                     g.Children.Add(addBtn);
@@ -91,6 +144,43 @@ namespace ZenithOptimizer
             }
 
             if (PnlDiscoveredApps != null) PnlDiscoveredApps.Visibility = Visibility.Visible;
+        }
+
+        private static string TryResolveProcessPath(int pid)
+        {
+            try
+            {
+                using (Process proc = Process.GetProcessById(pid))
+                {
+                    return proc.MainModule != null ? proc.MainModule.FileName : null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[MainWindow.CustomGames] Process path lookup skipped: " + ex.Message);
+                return null;
+            }
+        }
+
+        private void ExtractCustomIconAsync(GameProfile profile, string exePath)
+        {
+            if (profile == null || string.IsNullOrEmpty(exePath)) return;
+            Task.Run(() =>
+            {
+                try
+                {
+                    var icon = GameLauncherService.ExtractGameIcon(exePath);
+                    if (icon != null)
+                    {
+                        profile.IconImage = icon;
+                        if (Dispatcher != null && !Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                        {
+                            Dispatcher.BeginInvoke(new Action(PopulateGameProfiles));
+                        }
+                    }
+                }
+                catch (Exception ex) { Debug.WriteLine("[MainWindow.CustomGames] Icon extract error: " + ex.Message); }
+            });
         }
 
         private void BtnCloseDiscovered_Click(object sender, RoutedEventArgs e)
@@ -107,22 +197,115 @@ namespace ZenithOptimizer
             bool? result = dlg.ShowDialog();
             if (result == true)
             {
-                string exeName = System.IO.Path.GetFileNameWithoutExtension(dlg.FileName);
-                string cleanName = exeName;
-                _monitorService.AddCustomProfile(cleanName, exeName, "Custom Game");
-                if (_monitorService.Profiles.Count > 0)
+                string exeName = Path.GetFileNameWithoutExtension(dlg.FileName);
+                var added = _monitorService.AddAndPersistCustomProfile(exeName, exeName, "Custom Game", dlg.FileName);
+                if (added != null)
                 {
-                    var added = _monitorService.Profiles[_monitorService.Profiles.Count - 1];
-                    added.DetectedExecutablePath = dlg.FileName;
-                    added.IsInstalled = true;
-                    try
-                    {
-                        added.IconImage = GameLauncherService.ExtractGameIcon(dlg.FileName);
-                    }
-                    catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                    ExtractCustomIconAsync(added, dlg.FileName);
                 }
                 PopulateGameProfiles();
-                Log("Added custom game profile: " + cleanName + " (" + exeName + ".exe)");
+                Log("Added custom game profile: " + exeName + " (" + exeName + ".exe)");
+                ShowNotificationBanner("Added " + exeName, "emerald");
+            }
+        }
+
+        private void RemoveCustomGame(GameProfile profile)
+        {
+            if (profile == null || !profile.IsCustom || _monitorService == null) return;
+
+            if (_monitorService.RemoveCustomProfile(profile.Id))
+            {
+                PopulateGameProfiles();
+                SyncActionButtonVisuals();
+                Log("Removed custom game profile: " + profile.Name);
+                ShowNotificationBanner("Removed " + profile.Name, "info");
+            }
+        }
+
+        private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                if (NavGames != null && NavGames.IsChecked != true)
+                {
+                    NavGames.IsChecked = true;
+                }
+                if (TxtSearchGames != null)
+                {
+                    TxtSearchGames.Focus();
+                    TxtSearchGames.SelectAll();
+                }
+                e.Handled = true;
+            }
+            else if (e.Key == Key.F5 && ViewGames != null && ViewGames.Visibility == Visibility.Visible)
+            {
+                RefreshInstalledGamesAsync(true, true);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape && PnlDiscoveredApps != null && PnlDiscoveredApps.Visibility == Visibility.Visible &&
+                     (TxtSearchGames == null || !TxtSearchGames.IsKeyboardFocused))
+            {
+                PnlDiscoveredApps.Visibility = Visibility.Collapsed;
+                e.Handled = true;
+            }
+        }
+
+        private System.Windows.Threading.DispatcherTimer _searchDebounceTimer;
+
+        private void TxtSearchGames_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            bool hasQuery = TxtSearchGames != null && !string.IsNullOrEmpty(TxtSearchGames.Text);
+            if (TxtSearchPlaceholder != null)
+            {
+                TxtSearchPlaceholder.Visibility = hasQuery ? Visibility.Collapsed : Visibility.Visible;
+            }
+            if (BtnClearSearch != null)
+            {
+                BtnClearSearch.Visibility = hasQuery ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            if (!hasQuery)
+            {
+                if (_searchDebounceTimer != null) _searchDebounceTimer.Stop();
+                PopulateGameProfiles();
+                return;
+            }
+
+            if (_searchDebounceTimer == null)
+            {
+                _searchDebounceTimer = new System.Windows.Threading.DispatcherTimer();
+                _searchDebounceTimer.Interval = TimeSpan.FromMilliseconds(75);
+                _searchDebounceTimer.Tick += delegate
+                {
+                    _searchDebounceTimer.Stop();
+                    PopulateGameProfiles();
+                };
+            }
+            else
+            {
+                _searchDebounceTimer.Stop();
+            }
+            _searchDebounceTimer.Start();
+        }
+
+        private void TxtSearchGames_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                if (TxtSearchGames != null)
+                {
+                    TxtSearchGames.Text = string.Empty;
+                }
+                e.Handled = true;
+            }
+        }
+
+        private void BtnClearSearch_Click(object sender, RoutedEventArgs e)
+        {
+            if (TxtSearchGames != null)
+            {
+                TxtSearchGames.Text = string.Empty;
+                TxtSearchGames.Focus();
             }
         }
     }

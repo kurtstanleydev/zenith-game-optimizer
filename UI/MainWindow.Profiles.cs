@@ -1,14 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using ZenithOptimizer.Models;
-using ZenithOptimizer.Services;
+using ZenithOptimizer.UI;
 using ZenithOptimizer.UI.Library;
 
 namespace ZenithOptimizer
@@ -16,6 +13,7 @@ namespace ZenithOptimizer
     public partial class MainWindow : Window
     {
         private GameDragDropManager _gameDragDropManager;
+        private string _lastProfilesRenderSignature;
 
         private GameDragDropManager DragDropManager
         {
@@ -32,19 +30,14 @@ namespace ZenithOptimizer
         private void PopulateGameProfiles()
         {
             if (PnlGameProfilesList == null || _monitorService == null) return;
-            PnlGameProfilesList.Children.Clear();
 
-            // Auto-detect installed games & extract genuine executable icons
-            GameLauncherService.ScanAllLocalInstalledGames(_monitorService.Profiles);
-
-            // Sync favorites from persistent settings
-            var favs = _monitorService.Settings.FavoriteGameIds ?? new List<string>();
+            var favsList = _monitorService.Settings.FavoriteGameIds;
+            HashSet<string> favSet = (favsList != null && favsList.Count > 0) ? new HashSet<string>(favsList) : null;
             foreach (var p in _monitorService.Profiles)
             {
-                p.IsFavorite = favs.Contains(p.Id);
+                p.IsFavorite = favSet != null && favSet.Contains(p.Id);
             }
 
-            // Filter ONLY games installed on user machine
             string searchQuery = (TxtSearchGames != null && !string.IsNullOrWhiteSpace(TxtSearchGames.Text))
                 ? TxtSearchGames.Text.Trim()
                 : null;
@@ -52,20 +45,37 @@ namespace ZenithOptimizer
             int totalInstalledCount;
             var profilesList = GameSearchFilter.FilterProfiles(_monitorService.Profiles, searchQuery, out totalInstalledCount);
 
-            // Sort profiles
             string sortMode = _monitorService.Settings.GameSortMode ?? "Custom";
             GameSearchFilter.SortProfiles(profilesList, sortMode, _monitorService.Settings.CustomGameOrder);
 
-            // Update header count badge with search telemetry
             if (TxtGamesCountBadge != null)
             {
-                TxtGamesCountBadge.Text = GameSearchFilter.FormatCountBadge(profilesList.Count, totalInstalledCount, !string.IsNullOrEmpty(searchQuery));
+                SetTextIfChanged(TxtGamesCountBadge, GameSearchFilter.FormatCountBadge(profilesList.Count, totalInstalledCount, !string.IsNullOrEmpty(searchQuery)));
+            }
+            if (TxtNavGamesCount != null)
+            {
+                SetTextIfChanged(TxtNavGamesCount, totalInstalledCount.ToString());
             }
 
-            // Update view switcher visual buttons
             string viewMode = _monitorService.Settings.GameViewMode ?? "Cards";
             UpdateViewSwitcherVisuals(viewMode);
             UpdateSortComboVisuals(sortMode);
+
+            string sig = GameSearchFilter.ComputeRenderSignature(profilesList, viewMode, sortMode, searchQuery, _isDarkMode);
+            if (string.Equals(_lastProfilesRenderSignature, sig, StringComparison.Ordinal) && PnlGameProfilesList.Children.Count > 0)
+            {
+                return;
+            }
+            _lastProfilesRenderSignature = sig;
+
+            // Detach dynamic overlay callback before clearing old visual trees to prevent leaks
+            if (_fpsLockStateHandler != null)
+            {
+                FpsMeterOverlay.Instance.OnLockStateChanged -= _fpsLockStateHandler;
+                _fpsLockStateHandler = null;
+            }
+
+            PnlGameProfilesList.Children.Clear();
 
             if (profilesList.Count == 0)
             {
@@ -84,33 +94,28 @@ namespace ZenithOptimizer
                 PnlGameProfilesList.Children.Add(GameMetricsDeckRenderer.CreateMetricsMatrixHeader(FindResource));
             }
 
-            // Populate items
             foreach (var profile in profilesList)
             {
-                if (viewMode == "List" || viewMode == "Deck")
-                {
-                    Border row = GameMetricsDeckRenderer.CreateGameProfileMetricsRow(
+                Border item = (viewMode == "List" || viewMode == "Deck")
+                    ? GameMetricsDeckRenderer.CreateGameProfileMetricsRow(
                         profile,
                         FindResource,
                         AnimateHeroSpotlight,
                         ToggleGameFavorite,
                         HandleGameBoost,
                         BuildGameSpecificToolsPanel,
-                        (el, p) => DragDropManager.Attach(el, p));
-                    PnlGameProfilesList.Children.Add(row);
-                }
-                else
-                {
-                    Border card = GameCardRenderer.CreateGameProfileCard(
+                        (el, p) => DragDropManager.Attach(el, p),
+                        RemoveCustomGame)
+                    : GameCardRenderer.CreateGameProfileCard(
                         profile,
                         FindResource,
                         AnimateHeroSpotlight,
                         ToggleGameFavorite,
                         HandleGameBoost,
                         BuildGameSpecificToolsPanel,
-                        (el, p) => DragDropManager.Attach(el, p));
-                    PnlGameProfilesList.Children.Add(card);
-                }
+                        (el, p) => DragDropManager.Attach(el, p),
+                        RemoveCustomGame);
+                PnlGameProfilesList.Children.Add(item);
             }
         }
 
@@ -120,8 +125,11 @@ namespace ZenithOptimizer
             bool launched = _monitorService.ForceOptimizeGame(p, true, out statusMsg);
             if (actionBtn != null)
             {
-                actionBtn.Content = launched ? "Armed & Active" : "Pre-Armed";
+                actionBtn.Content = launched ? "Active" : "Pre-Armed";
                 actionBtn.Style = (Style)FindResource("SecondaryBtn");
+                actionBtn.Background = FrozenTheme.EmeraldBgBrush;
+                actionBtn.BorderBrush = FrozenTheme.EmeraldBrush;
+                actionBtn.Foreground = FrozenTheme.EmeraldBrush;
             }
             if (TxtFooterStatus != null) TxtFooterStatus.Text = statusMsg;
             if (DashHeroTitle != null) DashHeroTitle.Text = p.Name + (launched ? " (Active & Optimized)" : " (Pre-Armed)");
@@ -129,21 +137,19 @@ namespace ZenithOptimizer
 
             ShowNotificationBanner(launched ? string.Format("{0} Active & Optimized", p.Name) : string.Format("{0} Pre-Armed for Low Latency", p.Name), "emerald");
             UpdateEnginePulseBadge(launched ? "Boosted (" + p.Name + ")" : "Pre-Armed (" + p.Name + ")", Color.FromRgb(16, 185, 129));
-
-            var fadeAnim = new DoubleAnimation(0.4, 1.0, new Duration(TimeSpan.FromMilliseconds(200)))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            if (DashHeroTitle != null) DashHeroTitle.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
-            if (DashHeroDesc != null) DashHeroDesc.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
+            AnimateHeroText();
         }
 
         private void AnimateHeroSpotlight(GameProfile profile)
         {
             if (profile == null) return;
             if (DashHeroTitle != null) DashHeroTitle.Text = profile.Name;
-            if (DashHeroDesc != null) DashHeroDesc.Text = string.Format("{0} • Target: {1} • {2}", profile.Category, profile.TargetPacing, profile.Description);
+            if (DashHeroDesc != null) DashHeroDesc.Text = string.Format("{0} · Target: {1} · {2}", profile.Category, profile.TargetPacing, profile.Description);
+            AnimateHeroText();
+        }
 
+        private void AnimateHeroText()
+        {
             var fadeAnim = new DoubleAnimation(0.4, 1.0, new Duration(TimeSpan.FromMilliseconds(200)))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }

@@ -25,10 +25,16 @@ namespace ZenithOptimizer.UI.Sniper
         private const int WS_EX_TRANSPARENT = 0x00000020;
         private const int WS_EX_NOACTIVATE = 0x08000000;
 
+        private static readonly SolidColorBrush HitSurface = SniperHudControls.Freeze(Color.FromArgb(1, 0, 0, 0));
+        private static readonly SolidColorBrush TickBrush = SniperHudControls.Freeze(Color.FromArgb(200, 226, 232, 240));
+        private static readonly SolidColorBrush MatchBrush = SniperHudControls.Freeze(Color.FromRgb(16, 185, 129));
+        private static readonly SolidColorBrush IdleBrush = SniperHudControls.Freeze(Color.FromRgb(52, 211, 153));
+
         private Window _window;
         private bool _isLocked = true;
         private Ellipse _reticleRing;
         private Border _trackLockIndicator;
+        private Color _lastReticleColor = Colors.Transparent;
 
         public Window Window { get { return _window; } }
 
@@ -74,14 +80,14 @@ namespace ZenithOptimizer.UI.Sniper
             {
                 Width = 48,
                 Height = 48,
-                Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0))
+                Background = HitSurface
             };
 
             _reticleRing = new Ellipse
             {
                 Width = 32,
                 Height = 32,
-                Stroke = new SolidColorBrush(Color.FromRgb(34, 197, 94)),
+                Stroke = MatchBrush,
                 StrokeThickness = 1.5,
                 Fill = Brushes.Transparent,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -91,16 +97,16 @@ namespace ZenithOptimizer.UI.Sniper
             reticleGrid.Children.Add(_reticleRing);
 
             // Crosshair ticks with open central optical corridor (Anti-Self-Blinding)
-            reticleGrid.Children.Add(new Line { X1 = 4, Y1 = 24, X2 = 8, Y2 = 24, Stroke = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)), StrokeThickness = 1.5, IsHitTestVisible = false });
-            reticleGrid.Children.Add(new Line { X1 = 40, Y1 = 24, X2 = 44, Y2 = 24, Stroke = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)), StrokeThickness = 1.5, IsHitTestVisible = false });
-            reticleGrid.Children.Add(new Line { X1 = 24, Y1 = 4, X2 = 24, Y2 = 8, Stroke = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)), StrokeThickness = 1.5, IsHitTestVisible = false });
-            reticleGrid.Children.Add(new Line { X1 = 24, Y1 = 40, X2 = 24, Y2 = 44, Stroke = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)), StrokeThickness = 1.5, IsHitTestVisible = false });
+            reticleGrid.Children.Add(new Line { X1 = 4, Y1 = 24, X2 = 8, Y2 = 24, Stroke = TickBrush, StrokeThickness = 1.5, IsHitTestVisible = false });
+            reticleGrid.Children.Add(new Line { X1 = 40, Y1 = 24, X2 = 44, Y2 = 24, Stroke = TickBrush, StrokeThickness = 1.5, IsHitTestVisible = false });
+            reticleGrid.Children.Add(new Line { X1 = 24, Y1 = 4, X2 = 24, Y2 = 8, Stroke = TickBrush, StrokeThickness = 1.5, IsHitTestVisible = false });
+            reticleGrid.Children.Add(new Line { X1 = 24, Y1 = 40, X2 = 24, Y2 = 44, Stroke = TickBrush, StrokeThickness = 1.5, IsHitTestVisible = false });
 
             _trackLockIndicator = new Border
             {
                 Width = 14,
                 Height = 14,
-                BorderBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+                BorderBrush = SniperHudControls.Blue,
                 BorderThickness = new Thickness(1.5),
                 CornerRadius = new CornerRadius(7),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -160,10 +166,11 @@ namespace ZenithOptimizer.UI.Sniper
 
         public void SetReticleColor(Color c)
         {
-            if (_reticleRing != null)
-            {
-                _reticleRing.Stroke = new SolidColorBrush(c);
-            }
+            if (_reticleRing == null || c == _lastReticleColor) return;
+            _lastReticleColor = c;
+            if (c == MatchBrush.Color) _reticleRing.Stroke = MatchBrush;
+            else if (c == IdleBrush.Color) _reticleRing.Stroke = IdleBrush;
+            else _reticleRing.Stroke = SniperHudControls.Freeze(c);
         }
 
         public void UpdatePosition(int x, int y)

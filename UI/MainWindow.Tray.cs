@@ -26,13 +26,13 @@ namespace ZenithOptimizer
 
                 contextMenu.MenuItems.Add(new System.Windows.Forms.MenuItem("Boost PC for Gaming Now", (s, e) =>
                 {
-                    _monitorService.TimerEngine.EnableHighResolution();
-                    _monitorService.PowerService.SetHighPerformanceScheme();
-                    _monitorService.SystemTweaks.StabilizeAudioEngine();
-                    long freed = _monitorService.MemoryService.PurgeSafeBackgroundMemory();
+                    long freed;
+                    string boostMsg;
+                    _monitorService.EngageManualBoost(out freed, out boostMsg);
                     double mb = Math.Round((double)freed / (1024 * 1024), 1);
-                    _notifyIcon.ShowBalloonTip(1500, "Zenith Game Optimizer", 
-                        string.Format("High-Performance Gaming Mode Active! 0.5ms Timer engaged. Reclaimed {0} MB RAM.", mb > 0 ? mb.ToString() : "50+"), 
+                    Dispatcher.BeginInvoke(new Action(SyncActionButtonVisuals));
+                    _notifyIcon.ShowBalloonTip(1500, "Zenith Game Optimizer",
+                        string.Format("High-Performance Gaming Mode Active. 0.5ms Timer engaged. {0}.", mb > 0 ? ("Reclaimed " + mb.ToString("0.0") + " MB RAM") : "Memory optimal"),
                         System.Windows.Forms.ToolTipIcon.Info);
                 }));
 
@@ -41,7 +41,7 @@ namespace ZenithOptimizer
                     long freed = _monitorService.MemoryService.PurgeSafeBackgroundMemory();
                     double mb = Math.Round((double)freed / (1024 * 1024), 1);
                     _notifyIcon.ShowBalloonTip(1500, "Zenith Memory Trim", 
-                        string.Format("Reclaimed {0} MB from idle background applications.", mb > 0 ? mb.ToString() : "50+"), 
+                        string.Format("Reclaimed {0:0.0} MB from idle background applications.", mb), 
                         System.Windows.Forms.ToolTipIcon.Info);
                 }));
 
@@ -49,14 +49,7 @@ namespace ZenithOptimizer
                 {
                     bool newState = !_monitorService.Settings.EnableLaptopThermalGuard;
                     _monitorService.Settings.EnableLaptopThermalGuard = newState;
-                    if (ChkLaptopCooler != null)
-                    {
-                        ChkLaptopCooler.IsChecked = newState;
-                    }
-                    if (_trayCoolerMenuItem != null)
-                    {
-                        _trayCoolerMenuItem.Checked = newState;
-                    }
+                    _monitorService.Settings.Save();
                     string cMsg;
                     if (newState)
                     {
@@ -68,6 +61,11 @@ namespace ZenithOptimizer
                         _monitorService.PowerService.RestoreLaptopThermalGuard(out cMsg);
                         _notifyIcon.ShowBalloonTip(1500, "Zenith Thermal Guard", "Standard Windows Thermal & Boost Profile Restored.", System.Windows.Forms.ToolTipIcon.Info);
                     }
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        SetThermalGuardToggleVisual(newState);
+                        SyncActionButtonVisuals();
+                    }));
                     Log(cMsg);
                 });
                 _trayCoolerMenuItem.Checked = _monitorService.Settings.EnableLaptopThermalGuard;
@@ -80,10 +78,14 @@ namespace ZenithOptimizer
                     long freed = _monitorService.MemoryService.PurgeSafeBackgroundMemory();
                     double mb = Math.Round((double)freed / (1024 * 1024), 1);
                     _monitorService.Settings.EnableLaptopThermalGuard = true;
-                    if (ChkLaptopCooler != null) ChkLaptopCooler.IsChecked = true;
-                    if (_trayCoolerMenuItem != null) _trayCoolerMenuItem.Checked = true;
-                    _notifyIcon.ShowBalloonTip(1500, "Zenith Laptop Cooldown", 
-                        string.Format("Instant Cooldown active: Fans spinning, CPU capped at 80%. Freed {0} MB idle RAM.", mb > 0 ? mb.ToString() : "50+"), 
+                    _monitorService.Settings.Save();
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        SetThermalGuardToggleVisual(true);
+                        SyncActionButtonVisuals();
+                    }));
+                    _notifyIcon.ShowBalloonTip(1500, "Zenith Laptop Cooldown",
+                        string.Format("Instant Cooldown active: Fans spinning, CPU capped at 80%. Freed {0:0.0} MB idle RAM.", mb),
                         System.Windows.Forms.ToolTipIcon.Info);
                     Log(cMsg);
                 }));
@@ -91,6 +93,11 @@ namespace ZenithOptimizer
                 contextMenu.MenuItems.Add(new System.Windows.Forms.MenuItem("Restore Windows Defaults", (s, e) =>
                 {
                     _monitorService.RestoreAllDefaults();
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        UpdateInitialStates();
+                        ResetActionButtonsAndToolVisuals();
+                    }));
                     _notifyIcon.ShowBalloonTip(1500, "Zenith", "All settings restored to Windows factory defaults.", System.Windows.Forms.ToolTipIcon.Info);
                 }));
 
@@ -267,6 +274,17 @@ namespace ZenithOptimizer
                     try { _persistentIconSmall.Dispose(); } catch (Exception ex) { Debug.WriteLine(ex.Message); }
                     _persistentIconSmall = null;
                 }
+                try
+                {
+                    if (_fpsLockStateHandler != null)
+                    {
+                        ZenithOptimizer.UI.FpsMeterOverlay.Instance.OnLockStateChanged -= _fpsLockStateHandler;
+                        _fpsLockStateHandler = null;
+                    }
+                    ZenithOptimizer.UI.FpsMeterOverlay.Instance.Dispose();
+                    RobloxBidSniperService.Instance.Dispose();
+                }
+                catch (Exception ex) { Debug.WriteLine("[MainWindow.Tray] Overlay cleanup error: " + ex.Message); }
                 _monitorService.Dispose();
             }
         }

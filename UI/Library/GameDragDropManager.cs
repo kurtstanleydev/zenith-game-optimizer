@@ -10,6 +10,14 @@ namespace ZenithOptimizer.UI.Library
 {
     public class GameDragDropManager
     {
+        private static readonly SolidColorBrush FallbackDropBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(59, 130, 246)));
+
+        private static SolidColorBrush FreezeBrush(SolidColorBrush b)
+        {
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
+
         private Point _dragStartPos;
         private GameProfile _draggedProfile;
         private readonly Action<string, string> _onReorder;
@@ -61,7 +69,10 @@ namespace ZenithOptimizer.UI.Library
                     string sourceId = (string)e.Data.GetData("ZenithGameDragId");
                     if (!string.IsNullOrEmpty(sourceId) && sourceId != profile.Id)
                     {
-                        itemElement.BorderBrush = (SolidColorBrush)Application.Current.FindResource("AccentAction");
+                        Brush accent = itemElement.TryFindResource("AccentBlue") as Brush
+                            ?? itemElement.TryFindResource("AccentAction") as Brush
+                            ?? FallbackDropBrush;
+                        itemElement.BorderBrush = accent;
                         itemElement.BorderThickness = new Thickness(1.5);
                     }
                 }

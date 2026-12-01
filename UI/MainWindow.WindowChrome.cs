@@ -63,10 +63,8 @@ namespace ZenithOptimizer
         }
 
         private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
-        private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
-        private const int DWMWA_MICA_EFFECT = 1029;
-        private const int DWMSBT_MAINWINDOW = 2;       // Mica
-        private const int DWMSBT_TRANSIENTWINDOW = 3;  // Acrylic (Frosted Glass)
+        private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        private const int DWMWCP_ROUND = 2;
 
         private const uint WM_SETICON = 0x0080;
         private static readonly IntPtr ICON_SMALL = new IntPtr(0);
@@ -152,11 +150,6 @@ namespace ZenithOptimizer
             try
             {
                 var source = HwndSource.FromHwnd(hwnd);
-                if (source != null && source.CompositionTarget != null)
-                {
-                    source.CompositionTarget.BackgroundColor = Colors.Transparent;
-                }
-
                 if (source != null)
                 {
                     try
@@ -176,21 +169,11 @@ namespace ZenithOptimizer
                     catch (Exception ex) { Debug.WriteLine("[MainWindow.Chrome] Message filter hook error: " + ex.Message); }
                 }
 
-                MARGINS margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
+                MARGINS margins = new MARGINS { cxLeftWidth = 0, cxRightWidth = 0, cyTopHeight = 0, cyBottomHeight = 1 };
                 DwmExtendFrameIntoClientArea(hwnd, ref margins);
 
-                int backdrop = DWMSBT_TRANSIENTWINDOW;
-                int hr = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
-                if (hr != 0)
-                {
-                    backdrop = DWMSBT_MAINWINDOW;
-                    hr = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
-                    if (hr != 0)
-                    {
-                        int mica = 1;
-                        DwmSetWindowAttribute(hwnd, DWMWA_MICA_EFFECT, ref mica, sizeof(int));
-                    }
-                }
+                int cornerPreference = DWMWCP_ROUND;
+                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPreference, sizeof(int));
 
                 UpdateDwmDarkMode(hwnd, _isDarkMode);
             }

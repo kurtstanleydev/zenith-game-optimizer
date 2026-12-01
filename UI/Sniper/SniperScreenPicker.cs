@@ -70,24 +70,27 @@ namespace ZenithOptimizer.UI.Sniper
             }, onCancelled);
         }
 
+        private static readonly SolidColorBrush PickerBackdrop = SniperHudControls.Freeze(Color.FromArgb(1, 0, 0, 0));
+        private static readonly FontFamily MonoFont = new FontFamily("Consolas, Segoe UI");
+
         private static Window CreatePickerWindow(string prompt)
         {
             Canvas canvas = new Canvas();
             Border badge = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(235, 15, 23, 42)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+                Background = SniperHudControls.BgBase,
+                BorderBrush = SniperHudControls.Blue,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(5),
-                Padding = new Thickness(8, 5, 8, 5),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(9, 6, 9, 6),
                 IsHitTestVisible = false
             };
 
             StackPanel sp = new StackPanel { Orientation = Orientation.Vertical };
-            sp.Children.Add(new TextBlock { Text = prompt ?? "CLICK SCREEN TARGET", FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)) });
-            TextBlock tbCoords = new TextBlock { Text = "Move cursor to aim...", FontSize = 8.5, FontFamily = new FontFamily("Consolas, Segoe UI"), Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)), Margin = new Thickness(0, 1, 0, 1) };
+            sp.Children.Add(new TextBlock { Text = prompt ?? "CLICK SCREEN TARGET", FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = SniperHudControls.Blue });
+            TextBlock tbCoords = new TextBlock { Text = "Move cursor to aim...", FontSize = 8.5, FontFamily = MonoFont, Foreground = SniperHudControls.TextPrimary, Margin = new Thickness(0, 2, 0, 2) };
             sp.Children.Add(tbCoords);
-            sp.Children.Add(new TextBlock { Text = "Left: Lock • Right / Esc: Cancel", FontSize = 7.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)) });
+            sp.Children.Add(new TextBlock { Text = "Left: Select · Right / Esc: Cancel", FontSize = 7.5, Foreground = SniperHudControls.TextSecondary });
             badge.Child = sp;
             canvas.Children.Add(badge);
 
@@ -96,7 +99,7 @@ namespace ZenithOptimizer.UI.Sniper
                 Title = "Zenith Target Picker",
                 WindowStyle = WindowStyle.None,
                 AllowsTransparency = true,
-                Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
+                Background = PickerBackdrop,
                 Topmost = true,
                 ShowInTaskbar = false,
                 Left = SystemParameters.VirtualScreenLeft,

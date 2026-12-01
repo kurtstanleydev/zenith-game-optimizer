@@ -1,14 +1,8 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
-using ZenithOptimizer.Models;
-using ZenithOptimizer.Services;
 
 namespace ZenithOptimizer
 {
@@ -17,6 +11,17 @@ namespace ZenithOptimizer
         private static class FrozenTheme
         {
             public static SolidColorBrush Freeze(SolidColorBrush b) { if (b.CanFreeze) b.Freeze(); return b; }
+
+            public static readonly SolidColorBrush EmeraldBrush = Freeze(new SolidColorBrush(Color.FromRgb(16, 185, 129)));
+            public static readonly SolidColorBrush EmeraldBgBrush = Freeze(new SolidColorBrush(Color.FromArgb(26, 16, 185, 129)));
+            public static readonly SolidColorBrush EmeraldBorderBrush = Freeze(new SolidColorBrush(Color.FromArgb(90, 16, 185, 129)));
+
+            public static readonly SolidColorBrush BlueBrush = Freeze(new SolidColorBrush(Color.FromRgb(59, 130, 246)));
+            public static readonly SolidColorBrush BlueBgBrush = Freeze(new SolidColorBrush(Color.FromArgb(26, 59, 130, 246)));
+            public static readonly SolidColorBrush BlueBorderBrush = Freeze(new SolidColorBrush(Color.FromArgb(90, 59, 130, 246)));
+
+            public static readonly SolidColorBrush AmberBrush = Freeze(new SolidColorBrush(Color.FromRgb(245, 158, 11)));
+            public static readonly SolidColorBrush CrimsonBrush = Freeze(new SolidColorBrush(Color.FromRgb(239, 68, 68)));
 
             public static SolidColorBrush TextPrimary { get; private set; }
             public static SolidColorBrush TextSecondary { get; private set; }
@@ -45,65 +50,64 @@ namespace ZenithOptimizer
 
             static FrozenTheme()
             {
-                SetMode(false); // Default Light Mode (White First)
+                SetMode(true); // Default Obsidian Dark Mode
             }
 
             public static void SetMode(bool isDark)
             {
                 if (isDark)
                 {
-                    TextPrimary = Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
+                    TextPrimary = Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
                     TextSecondary = Freeze(new SolidColorBrush(Color.FromRgb(148, 163, 184)));
                     TextMuted = Freeze(new SolidColorBrush(Color.FromRgb(100, 116, 139)));
-                    BadgeBg = Freeze(new SolidColorBrush(Color.FromArgb(140, 24, 30, 42)));
-                    BorderSubtle = Freeze(new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)));
-                    BorderCard = Freeze(new SolidColorBrush(Color.FromArgb(38, 255, 255, 255)));
-                    BorderStrong = Freeze(new SolidColorBrush(Color.FromArgb(64, 255, 255, 255)));
+                    BadgeBg = Freeze(new SolidColorBrush(Color.FromRgb(26, 34, 51)));
+                    BorderSubtle = Freeze(new SolidColorBrush(Color.FromRgb(25, 32, 48)));
+                    BorderCard = Freeze(new SolidColorBrush(Color.FromRgb(30, 37, 54)));
+                    BorderStrong = Freeze(new SolidColorBrush(Color.FromRgb(45, 56, 79)));
 
-                    ToolsPanelBg = Freeze(new SolidColorBrush(Color.FromArgb(160, 14, 18, 26)));
-                    CardBg = Freeze(new SolidColorBrush(Color.FromArgb(170, 20, 26, 36)));
-                    ActiveBtnBg = Freeze(new SolidColorBrush(Color.FromArgb(180, 32, 40, 54)));
-                    ActiveBtnBorder = Freeze(new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)));
-                    ActiveBtnFg = Freeze(new SolidColorBrush(Color.FromRgb(248, 250, 252)));
+                    ToolsPanelBg = Freeze(new SolidColorBrush(Color.FromRgb(9, 12, 18)));
+                    CardBg = Freeze(new SolidColorBrush(Color.FromRgb(18, 23, 34)));
+                    ActiveBtnBg = Freeze(new SolidColorBrush(Color.FromArgb(26, 16, 185, 129)));
+                    ActiveBtnBorder = EmeraldBrush;
+                    ActiveBtnFg = Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
 
-                    NotificationBg = Freeze(new SolidColorBrush(Color.FromArgb(220, 20, 26, 36)));
-                    NotificationBorder = Freeze(new SolidColorBrush(Color.FromArgb(50, 255, 255, 255)));
-                    CalloutBg = Freeze(new SolidColorBrush(Color.FromArgb(160, 18, 23, 32)));
+                    NotificationBg = Freeze(new SolidColorBrush(Color.FromRgb(24, 31, 46)));
+                    NotificationBorder = Freeze(new SolidColorBrush(Color.FromRgb(45, 56, 79)));
+                    CalloutBg = Freeze(new SolidColorBrush(Color.FromRgb(14, 18, 27)));
 
-                    StatusBadgeActiveBg = Freeze(new SolidColorBrush(Color.FromArgb(140, 24, 30, 42)));
-                    StatusDotActive = Freeze(new SolidColorBrush(Color.FromRgb(16, 185, 129))); // Crisp Emerald
+                    StatusBadgeActiveBg = Freeze(new SolidColorBrush(Color.FromRgb(26, 34, 51)));
+                    StatusDotActive = EmeraldBrush;
 
-                    AccordionHeaderBg = Freeze(new SolidColorBrush(Color.FromArgb(150, 20, 26, 36)));
-                    AccordionHeaderHover = Freeze(new SolidColorBrush(Color.FromArgb(180, 30, 38, 50)));
-                    SearchBoxBg = Freeze(new SolidColorBrush(Color.FromArgb(160, 18, 24, 34)));
+                    AccordionHeaderBg = Freeze(new SolidColorBrush(Color.FromRgb(18, 23, 34)));
+                    AccordionHeaderHover = Freeze(new SolidColorBrush(Color.FromRgb(24, 31, 46)));
+                    SearchBoxBg = Freeze(new SolidColorBrush(Color.FromRgb(9, 12, 18)));
                 }
                 else
                 {
-                    // Light Mode (Crisp White First - Pure Acrylic Glass)
                     TextPrimary = Freeze(new SolidColorBrush(Color.FromRgb(15, 23, 42)));
                     TextSecondary = Freeze(new SolidColorBrush(Color.FromRgb(71, 85, 105)));
-                    TextMuted = Freeze(new SolidColorBrush(Color.FromRgb(148, 163, 184)));
-                    BadgeBg = Freeze(new SolidColorBrush(Color.FromArgb(140, 226, 232, 240)));
-                    BorderSubtle = Freeze(new SolidColorBrush(Color.FromArgb(16, 0, 0, 0)));
-                    BorderCard = Freeze(new SolidColorBrush(Color.FromArgb(24, 0, 0, 0)));
-                    BorderStrong = Freeze(new SolidColorBrush(Color.FromArgb(48, 0, 0, 0)));
+                    TextMuted = Freeze(new SolidColorBrush(Color.FromRgb(100, 116, 139)));
+                    BadgeBg = Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
+                    BorderSubtle = Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
+                    BorderCard = Freeze(new SolidColorBrush(Color.FromRgb(203, 213, 225)));
+                    BorderStrong = Freeze(new SolidColorBrush(Color.FromRgb(148, 163, 184)));
 
-                    ToolsPanelBg = Freeze(new SolidColorBrush(Color.FromArgb(180, 248, 250, 252)));
-                    CardBg = Freeze(new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)));
-                    ActiveBtnBg = Freeze(new SolidColorBrush(Color.FromArgb(180, 226, 232, 240)));
-                    ActiveBtnBorder = Freeze(new SolidColorBrush(Color.FromArgb(50, 0, 0, 0)));
+                    ToolsPanelBg = Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
+                    CardBg = Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
+                    ActiveBtnBg = Freeze(new SolidColorBrush(Color.FromArgb(24, 16, 185, 129)));
+                    ActiveBtnBorder = EmeraldBrush;
                     ActiveBtnFg = Freeze(new SolidColorBrush(Color.FromRgb(15, 23, 42)));
 
-                    NotificationBg = Freeze(new SolidColorBrush(Color.FromArgb(230, 255, 255, 255)));
-                    NotificationBorder = Freeze(new SolidColorBrush(Color.FromArgb(36, 0, 0, 0)));
-                    CalloutBg = Freeze(new SolidColorBrush(Color.FromArgb(180, 241, 245, 249)));
+                    NotificationBg = Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
+                    NotificationBorder = Freeze(new SolidColorBrush(Color.FromRgb(203, 213, 225)));
+                    CalloutBg = Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
 
-                    StatusBadgeActiveBg = Freeze(new SolidColorBrush(Color.FromArgb(140, 226, 232, 240)));
-                    StatusDotActive = Freeze(new SolidColorBrush(Color.FromRgb(16, 185, 129))); // Crisp Emerald
+                    StatusBadgeActiveBg = Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
+                    StatusDotActive = EmeraldBrush;
 
-                    AccordionHeaderBg = Freeze(new SolidColorBrush(Color.FromArgb(170, 241, 245, 249)));
-                    AccordionHeaderHover = Freeze(new SolidColorBrush(Color.FromArgb(195, 226, 232, 240)));
-                    SearchBoxBg = Freeze(new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)));
+                    AccordionHeaderBg = Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
+                    AccordionHeaderHover = Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
+                    SearchBoxBg = Freeze(new SolidColorBrush(Color.FromRgb(248, 250, 252)));
                 }
             }
         }
@@ -118,19 +122,19 @@ namespace ZenithOptimizer
                 var breakdown = new System.Text.StringBuilder();
                 breakdown.AppendLine("Active Kernel & Hardware Subsystems:");
 
-                double currentTimerMs = _monitorService != null && _monitorService.TimerEngine != null 
-                    ? _monitorService.TimerEngine.GetCurrentResolutionMs() 
+                double currentTimerMs = _monitorService != null && _monitorService.TimerEngine != null
+                    ? _monitorService.TimerEngine.GetCurrentResolutionMs()
                     : 1.0;
                 bool timerActive = (_monitorService != null && _monitorService.TimerEngine != null && _monitorService.TimerEngine.IsHighResolutionActive)
                                    || (ChkTweakTimer != null && ChkTweakTimer.IsChecked == true);
                 if (timerActive)
                 {
                     activeSubsystems++;
-                    breakdown.AppendLine(string.Format("- High-Precision Multimedia Timer: ACTIVE ({0:0.000}ms target resolution)", currentTimerMs));
+                    breakdown.AppendLine(string.Format("- Kernel Timer: ACTIVE ({0:0.000} ms)", currentTimerMs));
                 }
                 else
                 {
-                    breakdown.AppendLine(string.Format("- Standard Windows Timer: {0:0.000}ms (Default)", currentTimerMs));
+                    breakdown.AppendLine(string.Format("- Kernel Timer: {0:0.000} ms (Default)", currentTimerMs));
                 }
 
                 bool directFlipActive = false;
@@ -145,21 +149,19 @@ namespace ZenithOptimizer
                 if (directFlipActive)
                 {
                     activeSubsystems++;
-                    breakdown.AppendLine("- DWM DirectFlip Presentation: ENGAGED (Zero composition latency)");
+                    breakdown.AppendLine("- DWM DirectFlip Presentation: ENGAGED");
                 }
 
-                bool audioShieldActive = (ChkAudioStabilization != null && ChkAudioStabilization.IsChecked == true);
-                if (audioShieldActive)
+                if (ChkAudioStabilization != null && ChkAudioStabilization.IsChecked == true)
                 {
                     activeSubsystems++;
-                    breakdown.AppendLine("- AudioDG Multimedia Shield: ENGAGED (Isolated to Core 1 / High priority)");
+                    breakdown.AppendLine("- AudioDG Multimedia Shield: ACTIVE");
                 }
 
-                bool powerPlanActive = (ChkPowerPlan != null && ChkPowerPlan.IsChecked == true);
-                if (powerPlanActive)
+                if (ChkPowerPlan != null && ChkPowerPlan.IsChecked == true)
                 {
                     activeSubsystems++;
-                    breakdown.AppendLine("- CPU Core Unparking & High Performance: ACTIVE (100% Core Frequency)");
+                    breakdown.AppendLine("- High Performance Power Switching: ARMED");
                 }
 
                 bool rawMouseActive = false;
@@ -174,25 +176,24 @@ namespace ZenithOptimizer
                 if (rawMouseActive)
                 {
                     activeSubsystems++;
-                    breakdown.AppendLine("- Hardware 1:1 Raw Mouse Aim: ACTIVE (Dynamic acceleration curves disabled)");
+                    breakdown.AppendLine("- 1:1 Raw Mouse Pacing: ACTIVE");
                 }
 
-                bool netActive = (_monitorService != null && _monitorService.NetworkService != null && _monitorService.NetworkService.IsOptimized());
-                if (netActive)
+                if (_monitorService != null && _monitorService.NetworkService != null && _monitorService.NetworkService.IsOptimized())
                 {
                     activeSubsystems++;
-                    breakdown.AppendLine("- Network QoS & TCPNoDelay: ACTIVE (DSCP prioritized)");
+                    breakdown.AppendLine("- Network TCPNoDelay: ACTIVE");
                 }
 
                 if (activeSubsystems > 0)
                 {
-                    TxtLatencySaved.Text = timerActive 
-                        ? string.Format("{0:0.000}ms Timer - {1} Subsystems Tuned", currentTimerMs, activeSubsystems)
-                        : string.Format("{0} Subsystems Tuned", activeSubsystems);
+                    TxtLatencySaved.Text = timerActive
+                        ? string.Format("{0:0.000} ms · {1} Active", currentTimerMs, activeSubsystems)
+                        : string.Format("{0} Active", activeSubsystems);
                 }
                 else
                 {
-                    TxtLatencySaved.Text = "Standard Kernel State";
+                    TxtLatencySaved.Text = "Standard State";
                 }
 
                 BadgeLatencySaved.ToolTip = breakdown.ToString().TrimEnd();
@@ -200,7 +201,7 @@ namespace ZenithOptimizer
             catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
         }
 
-        private void ThemeAccent_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        private void ThemeAccent_Click(object sender, MouseButtonEventArgs e)
         {
             var border = sender as Border;
             if (border != null && border.Tag != null)
@@ -211,15 +212,15 @@ namespace ZenithOptimizer
 
         public void SwitchThemeAccent(string themeName)
         {
-            SetThemeMode(themeName.Equals("dark", StringComparison.OrdinalIgnoreCase));
+            SetThemeMode(themeName.Equals("dark", StringComparison.OrdinalIgnoreCase), true);
         }
 
         private void BtnThemeToggle_Click(object sender, RoutedEventArgs e)
         {
-            SetThemeMode(!_isDarkMode);
+            SetThemeMode(!_isDarkMode, true);
         }
 
-        public void SetThemeMode(bool isDark)
+        public void SetThemeMode(bool isDark, bool showToast = true)
         {
             _isDarkMode = isDark;
             FrozenTheme.SetMode(isDark);
@@ -231,62 +232,77 @@ namespace ZenithOptimizer
 
             if (isDark)
             {
-                Resources["BgBase"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(250, 11, 14, 20)));
-                Resources["BgCard"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(170, 19, 23, 34)));
-                Resources["BgCardHover"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(200, 26, 32, 46)));
-                Resources["BgSidebar"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(245, 14, 18, 26)));
-                Resources["BgSunken"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(100, 26, 32, 46)));
-                Resources["BorderSubtle"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)));
-                Resources["BorderCard"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(38, 255, 255, 255)));
-                Resources["BorderStrong"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(64, 255, 255, 255)));
-                Resources["TextPrimary"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
-                Resources["TextSecondary"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(148, 163, 184)));
-                Resources["TextMuted"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(100, 116, 139)));
-                Resources["AccentAction"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
+                Resources["BgBase"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(11, 14, 20)));
+                Resources["BgSidebar"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(14, 18, 27)));
+                Resources["BgCard"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(18, 23, 34)));
+                Resources["BgCardHover"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(24, 31, 46)));
+                Resources["BgSunken"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(9, 12, 18)));
+                Resources["BgPill"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(26, 34, 51)));
+
+                Resources["BorderSubtle"] = FrozenTheme.BorderSubtle;
+                Resources["BorderCard"] = FrozenTheme.BorderCard;
+                Resources["BorderStrong"] = FrozenTheme.BorderStrong;
+
+                Resources["TextPrimary"] = FrozenTheme.TextPrimary;
+                Resources["TextSecondary"] = FrozenTheme.TextSecondary;
+                Resources["TextMuted"] = FrozenTheme.TextMuted;
+
+                Resources["AccentAction"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
                 Resources["AccentActionFg"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(11, 14, 20)));
                 Resources["AccentActionHover"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
-                Resources["ActiveStateBg"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(180, 32, 40, 54)));
-                Resources["ActiveStateBorder"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)));
-                Resources["ActiveStateText"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(248, 250, 252)));
+
+                Resources["ActiveStateBg"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(22, 42, 39)));
+                Resources["ActiveStateBorder"] = FrozenTheme.EmeraldBrush;
+                Resources["ActiveStateText"] = FrozenTheme.TextPrimary;
 
                 if (IconSun != null) IconSun.Visibility = Visibility.Collapsed;
                 if (IconMoon != null) IconMoon.Visibility = Visibility.Visible;
                 if (BtnThemeToggle != null) BtnThemeToggle.ToolTip = "Switch to Light Mode";
-                ShowNotificationBanner("Dark Mode Active");
+                if (showToast) ShowNotificationBanner("Obsidian Dark Mode");
             }
             else
             {
-                Resources["BgBase"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(250, 248, 250, 252)));
-                Resources["BgCard"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(210, 255, 255, 255)));
-                Resources["BgCardHover"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(240, 255, 255, 255)));
-                Resources["BgSidebar"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(245, 241, 245, 249)));
-                Resources["BgSunken"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(120, 226, 232, 240)));
-                Resources["BorderSubtle"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(16, 0, 0, 0)));
-                Resources["BorderCard"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(24, 0, 0, 0)));
-                Resources["BorderStrong"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(48, 0, 0, 0)));
-                Resources["TextPrimary"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(15, 23, 42)));
-                Resources["TextSecondary"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(71, 85, 105)));
-                Resources["TextMuted"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(148, 163, 184)));
+                Resources["BgBase"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(248, 250, 252)));
+                Resources["BgSidebar"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
+                Resources["BgCard"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
+                Resources["BgCardHover"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
+                Resources["BgSunken"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
+                Resources["BgPill"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
+
+                Resources["BorderSubtle"] = FrozenTheme.BorderSubtle;
+                Resources["BorderCard"] = FrozenTheme.BorderCard;
+                Resources["BorderStrong"] = FrozenTheme.BorderStrong;
+
+                Resources["TextPrimary"] = FrozenTheme.TextPrimary;
+                Resources["TextSecondary"] = FrozenTheme.TextSecondary;
+                Resources["TextMuted"] = FrozenTheme.TextMuted;
+
                 Resources["AccentAction"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(15, 23, 42)));
                 Resources["AccentActionFg"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
                 Resources["AccentActionHover"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(30, 41, 59)));
-                Resources["ActiveStateBg"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(180, 226, 232, 240)));
-                Resources["ActiveStateBorder"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromArgb(50, 0, 0, 0)));
-                Resources["ActiveStateText"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(15, 23, 42)));
+
+                Resources["ActiveStateBg"] = FrozenTheme.Freeze(new SolidColorBrush(Color.FromRgb(209, 250, 229)));
+                Resources["ActiveStateBorder"] = FrozenTheme.EmeraldBrush;
+                Resources["ActiveStateText"] = FrozenTheme.TextPrimary;
 
                 if (IconSun != null) IconSun.Visibility = Visibility.Visible;
                 if (IconMoon != null) IconMoon.Visibility = Visibility.Collapsed;
-                if (BtnThemeToggle != null) BtnThemeToggle.ToolTip = "Switch to Dark Mode";
-                ShowNotificationBanner("Light Mode Active");
+                if (BtnThemeToggle != null) BtnThemeToggle.ToolTip = "Switch to Obsidian Dark Mode";
+                if (showToast) ShowNotificationBanner("Light Mode");
             }
 
             try
             {
                 IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-                UpdateDwmDarkMode(hwnd, isDark);
+                if (hwnd != IntPtr.Zero)
+                {
+                    UpdateDwmDarkMode(hwnd, isDark);
+                }
             }
             catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
 
+            InvalidateActionVisualCache();
+            SyncActionButtonVisuals();
             PopulateGameProfiles();
         }
     }

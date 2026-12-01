@@ -57,10 +57,12 @@ namespace ZenithOptimizer.UI
         private static readonly SolidColorBrush BrushEmerald = FreezeBrush(new SolidColorBrush(Color.FromRgb(16, 185, 129)));
         private static readonly SolidColorBrush BrushAmber = FreezeBrush(new SolidColorBrush(Color.FromRgb(245, 158, 11)));
         private static readonly SolidColorBrush BrushCrimson = FreezeBrush(new SolidColorBrush(Color.FromRgb(239, 68, 68)));
-        private static readonly SolidColorBrush BrushSlateBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(160, 51, 65, 85)));
-        private static readonly SolidColorBrush BrushAmberBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(240, 245, 158, 11)));
-        private static readonly SolidColorBrush BrushBgLocked = FreezeBrush(new SolidColorBrush(Color.FromArgb(235, 15, 23, 42)));
-        private static readonly SolidColorBrush BrushBgUnlocked = FreezeBrush(new SolidColorBrush(Color.FromArgb(248, 15, 23, 42)));
+        private static readonly SolidColorBrush BrushObsidianBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(242, 11, 14, 20)));
+        private static readonly SolidColorBrush BrushObsidianBorder = FreezeBrush(new SolidColorBrush(Color.FromRgb(30, 37, 54)));
+        private static readonly SolidColorBrush BrushObsidianBorderHover = FreezeBrush(new SolidColorBrush(Color.FromRgb(45, 56, 79)));
+        private static readonly SolidColorBrush BrushTextPrimary = FreezeBrush(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
+        private static readonly SolidColorBrush BrushTextSecondary = FreezeBrush(new SolidColorBrush(Color.FromRgb(148, 163, 184)));
+        private static readonly SolidColorBrush BrushTextMuted = FreezeBrush(new SolidColorBrush(Color.FromRgb(100, 116, 139)));
 
         private Window _overlayWindow;
         private Border _cardBorder;
@@ -76,6 +78,12 @@ namespace ZenithOptimizer.UI
         private DateTime _lastToggleTime = DateTime.MinValue;
         private DateTime _lastLockToggleTime = DateTime.MinValue;
         private readonly object _toggleLock = new object();
+        private double _lastDispFps = -1.0;
+        private double _lastDispFt = -1.0;
+        private double _lastDispLow = -1.0;
+        private int _lastColorTier = -1;
+        private int _lastSavedX = int.MinValue;
+        private int _lastSavedY = int.MinValue;
 
         public bool IsVisible { get { return _isVisible; } }
         public bool IsClickThrough { get { return _isClickThrough; } }
@@ -175,8 +183,6 @@ namespace ZenithOptimizer.UI
             return IntPtr.Zero;
         }
 
-        private DispatcherTimer _autoLockTimer;
-
         /// <summary>
         /// Dispatched when reposition / lock state transitions (true = reposition mode active, false = locked click-through).
         /// </summary>
@@ -193,16 +199,11 @@ namespace ZenithOptimizer.UI
                 if (_cardBorder != null)
                 {
                     _cardBorder.Cursor = _isClickThrough ? Cursors.Arrow : Cursors.SizeAll;
-                    _cardBorder.BorderBrush = BrushSlateBorder;
-                    _cardBorder.Background = BrushBgLocked;
+                    _cardBorder.BorderBrush = BrushObsidianBorder;
+                    _cardBorder.Background = BrushObsidianBg;
                     _cardBorder.ToolTip = _isClickThrough
-                        ? "Zenith FPS Meter • [Ctrl+F10] to unlock drag"
-                        : "Zenith FPS Meter • Drag anywhere to position";
-                }
-
-                if (_autoLockTimer != null)
-                {
-                    _autoLockTimer.Stop();
+                        ? "Zenith FPS Meter · [Ctrl+F10] to unlock drag"
+                        : "Zenith FPS Meter · Drag to position · Right-click for click-through";
                 }
 
                 try
@@ -267,12 +268,7 @@ namespace ZenithOptimizer.UI
                     FpsMeterService.Instance.Resume();
                     FpsMeterService.Instance.Start();
 
-                    var s = OptimizationSettings.Load();
-                    if (s != null)
-                    {
-                        s.IsFpsMeterEnabled = true;
-                        s.Save();
-                    }
+                    PersistEnabledAsync(true);
                 }
             }));
         }
@@ -290,14 +286,26 @@ namespace ZenithOptimizer.UI
                     FpsMeterService.Instance.Pause();
                     FpsMeterService.Instance.Stop();
 
+                    PersistEnabledAsync(false);
+                }
+            }));
+        }
+
+        private static void PersistEnabledAsync(bool enabled)
+        {
+            System.Threading.Tasks.Task.Run(delegate
+            {
+                try
+                {
                     var s = OptimizationSettings.Load();
-                    if (s != null)
+                    if (s != null && s.IsFpsMeterEnabled != enabled)
                     {
-                        s.IsFpsMeterEnabled = false;
+                        s.IsFpsMeterEnabled = enabled;
                         s.Save();
                     }
                 }
-            }));
+                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine("[FpsMeterOverlay] PersistEnabled error: " + exDiag.Message); }
+            });
         }
 
         public void Toggle()
@@ -315,38 +323,49 @@ namespace ZenithOptimizer.UI
         {
             if (!_isVisible || _overlayWindow == null || Application.Current == null) return;
 
-            Application.Current.Dispatcher.BeginInvoke((Action)(() =>
+            var disp = Application.Current.Dispatcher;
+            if (disp.CheckAccess())
             {
-                if (_fpsText != null) _fpsText.Text = string.Format("{0:0} FPS", fps);
-                if (_frameTimeText != null) _frameTimeText.Text = string.Format("{0:0.0}ms", frametimeMs);
-                if (_lowText != null) _lowText.Text = string.Format("1% {0:0}", onePercentLow);
+                ApplyFpsMetricsToUi(fps, frametimeMs, onePercentLow);
+            }
+            else
+            {
+                disp.BeginInvoke((Action)(() => ApplyFpsMetricsToUi(fps, frametimeMs, onePercentLow)));
+            }
+        }
 
-                if (_statusDot != null)
+        private void ApplyFpsMetricsToUi(double fps, double frametimeMs, double onePercentLow)
+        {
+            if (_fpsText != null && fps != _lastDispFps)
+            {
+                _lastDispFps = fps;
+                _fpsText.Text = string.Format("{0:0} FPS", fps);
+            }
+            if (_frameTimeText != null && frametimeMs != _lastDispFt)
+            {
+                _lastDispFt = frametimeMs;
+                _frameTimeText.Text = string.Format("{0:0.0}ms", frametimeMs);
+            }
+            if (_lowText != null && onePercentLow != _lastDispLow)
+            {
+                _lastDispLow = onePercentLow;
+                _lowText.Text = string.Format("1% {0:0}", onePercentLow);
+            }
+
+            if (_statusDot != null)
+            {
+                int tier = fps >= 60.0 ? 2 : (fps >= 30.0 ? 1 : 0);
+                if (tier != _lastColorTier)
                 {
-                    if (fps >= 60.0)
-                    {
-                        _statusDot.Fill = BrushEmerald;
-                    }
-                    else if (fps >= 30.0)
-                    {
-                        _statusDot.Fill = BrushAmber;
-                    }
-                    else
-                    {
-                        _statusDot.Fill = BrushCrimson;
-                    }
+                    _lastColorTier = tier;
+                    _statusDot.Fill = (tier == 2) ? BrushEmerald : ((tier == 1) ? BrushAmber : BrushCrimson);
                 }
-            }));
+            }
         }
 
         public void Dispose()
         {
             UnregisterHotkeys();
-            if (_autoLockTimer != null)
-            {
-                _autoLockTimer.Stop();
-                _autoLockTimer = null;
-            }
             FpsMeterService.Instance.OnFpsUpdated -= OnFpsUpdated;
             Hide();
         }

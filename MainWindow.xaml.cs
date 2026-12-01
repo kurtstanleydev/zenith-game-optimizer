@@ -19,8 +19,9 @@ namespace ZenithOptimizer
         private System.Windows.Forms.MenuItem _trayCoolerMenuItem;
         private bool _isExplicitExit = false;
         private readonly Dictionary<string, bool> _toolActiveStates = new Dictionary<string, bool>();
+        private Action<bool> _fpsLockStateHandler;
 
-        private bool _isDarkMode = false; // Default Light Mode (White first)
+        private bool _isDarkMode = true; // Default Obsidian Dark Mode
         private bool _isLoadingSettings = false;
 
         public MainWindow()
@@ -38,34 +39,88 @@ namespace ZenithOptimizer
             Loaded += MainWindow_Loaded;
             Closing += MainWindow_Closing;
             StateChanged += MainWindow_StateChanged;
-
-            InitializeTrayIcon();
+            PreviewKeyDown += MainWindow_PreviewKeyDown;
         }
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            GameSpecificTunerService.ProtectUserKeymaps();
+            _monitorService.LoadSavedCustomProfiles();
             UpdateInitialStates();
             PopulateGameProfiles();
+            RefreshInstalledGamesAsync(false, false);
+
+            // Defer WinForms/GDI+ tray icon creation until after first WPF render
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(delegate
+            {
+                if (_notifyIcon == null)
+                {
+                    InitializeTrayIcon();
+                }
+            }));
 
             Log("Zenith Game Optimizer engine initialized.");
             Log("High-precision timer engine ready (0.500 ms target resolution).");
             Log("Adaptive scheduling: BlueStacks VM hypervisor safety active (unrestricted cores, AboveNormal priority).");
-            Log("Hardware detected: " + _monitorService.SystemTweaks.GetCpuName() + " | " + _monitorService.SystemTweaks.GetGpuName());
             Log("Audio Stutter Shield active: audiodg.exe protected from teamfight frame drops.");
 
-            // Trim initial JIT and startup allocations to keep working set ultralight
-            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => _monitorService.MemoryService.TrimSelfMemory()));
+            // Offload all startup disk, registry, WMI, and persistent OS tweak I/O off the UI thread
+            bool enableAudio = _monitorService.Settings.EnableAudioStabilization;
+            bool disableDvr = _monitorService.Settings.DisableGameDVR;
+            bool enableGpuPrio = _monitorService.Settings.EnableGpuPriority;
+            bool enableThermalGuard = _monitorService.Settings.EnableLaptopThermalGuard;
 
-            // Schedule post-render purge once DirectX visual buffers and assemblies are fully settled (T+2s)
-            System.Threading.Tasks.Task.Delay(2000).ContinueWith(_ =>
+            System.Threading.Tasks.Task.Run(delegate
             {
-                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => _monitorService.MemoryService.TrimSelfMemory()));
-            });
+                try
+                {
+                    GameSpecificTunerService.ProtectUserKeymaps();
 
-            // Ensure Roblox Zero-Drawback Performance Suite is configured by default
-            System.Threading.Tasks.Task.Run(() =>
-            {
+                    bool isNetOptimized = _monitorService.NetworkService.IsOptimized();
+                    string bsStatus = _monitorService.BlueStacksService.AnalyzeConfiguration();
+                    string cpuName = _monitorService.SystemTweaks.GetCpuName();
+                    string gpuName = _monitorService.SystemTweaks.GetGpuName();
+                    bool gameModeOn = _monitorService.SystemTweaks.IsWindowsGameModeEnabled();
+                    bool gameDvrOff = _monitorService.SystemTweaks.IsGameDvrDisabled();
+
+                    if (enableAudio)
+                    {
+                        _monitorService.SystemTweaks.StabilizeAudioEngine();
+                    }
+                    if (disableDvr)
+                    {
+                        string dvrMsg;
+                        _monitorService.SystemTweaks.SetGameDvrDisabled(true, out dvrMsg);
+                    }
+                    if (enableGpuPrio)
+                    {
+                        string mmcssMsg;
+                        _monitorService.SystemTweaks.SetMmcssGamingPriority(true, out mmcssMsg);
+                    }
+                    if (enableThermalGuard)
+                    {
+                        string coolerMsg;
+                        _monitorService.PowerService.EnableLaptopThermalGuard(out coolerMsg);
+                    }
+
+                    if (Dispatcher != null && !Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    {
+                        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(delegate
+                        {
+                            TxtNetworkStatus.Text = isNetOptimized
+                                ? "Status: Low-latency network profile currently ACTIVE."
+                                : "Status: Windows default network settings active.";
+                            TxtBsConfigStatus.Text = bsStatus;
+                            TxtDetectedCpu.Text = cpuName;
+                            TxtDetectedGpu.Text = gpuName;
+                            TxtGameModeState.Text = gameModeOn ? "Active (Stock Latency Reduction)" : "Standard";
+                            TxtGameDvrState.Text = gameDvrOff ? "Disabled (GPU Bandwidth Saved)" : "Active";
+                            Log("Hardware detected: " + cpuName + " | " + gpuName);
+                        }));
+                    }
+                }
+                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine("[MainWindow.Loaded.Bg] " + exDiag.Message); }
+
+                // Ensure Roblox Zero-Drawback Performance Suite is configured by default
                 try
                 {
                     string robloxDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox");
@@ -78,6 +133,18 @@ namespace ZenithOptimizer
                 }
                 catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
             });
+
+            // Trim initial JIT and startup allocations to keep working set ultralight
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => _monitorService.MemoryService.TrimSelfMemory()));
+
+            // Schedule post-render purge once DirectX visual buffers and assemblies are fully settled (T+2s)
+            System.Threading.Tasks.Task.Delay(2000).ContinueWith(_ =>
+            {
+                if (Dispatcher != null && !Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                {
+                    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => _monitorService.MemoryService.TrimSelfMemory()));
+                }
+            });
         }
 
         private void UpdateInitialStates()
@@ -85,13 +152,6 @@ namespace ZenithOptimizer
             _isLoadingSettings = true;
             try
             {
-                bool isNetOptimized = _monitorService.NetworkService.IsOptimized();
-                TxtNetworkStatus.Text = isNetOptimized 
-                    ? "Status: Low-latency network profile currently ACTIVE." 
-                    : "Status: Windows default network settings active.";
-
-                TxtBsConfigStatus.Text = _monitorService.BlueStacksService.AnalyzeConfiguration();
-
                 ChkAutoOptimize.IsChecked = _monitorService.Settings.AutoOptimizeOnGameLaunch;
                 ChkTweakTimer.IsChecked = _monitorService.Settings.EnableHighPrecisionTimer;
                 ChkAudioStabilization.IsChecked = _monitorService.Settings.EnableAudioStabilization;
@@ -111,47 +171,16 @@ namespace ZenithOptimizer
                     _trayCoolerMenuItem.Checked = _monitorService.Settings.EnableLaptopThermalGuard;
                 }
 
-                // Hardware details
-                TxtDetectedCpu.Text = _monitorService.SystemTweaks.GetCpuName();
-                TxtDetectedGpu.Text = _monitorService.SystemTweaks.GetGpuName();
-                TxtGameModeState.Text = _monitorService.SystemTweaks.IsWindowsGameModeEnabled() ? "Active (Stock Latency Reduction)" : "Standard";
-                TxtGameDvrState.Text = _monitorService.SystemTweaks.IsGameDvrDisabled() ? "Disabled (GPU Bandwidth Saved)" : "Active";
-
-                // Re-engage active kernel and hardware features loaded from persistent settings
-                if (_monitorService.Settings.EnableHighPrecisionTimer)
-                {
-                    _monitorService.TimerEngine.EnableHighResolution();
-                }
-                if (_monitorService.Settings.EnableAudioStabilization)
-                {
-                    _monitorService.SystemTweaks.StabilizeAudioEngine();
-                }
-                if (_monitorService.Settings.DisableGameDVR)
-                {
-                    string dvrMsg;
-                    _monitorService.SystemTweaks.SetGameDvrDisabled(true, out dvrMsg);
-                }
-                if (_monitorService.Settings.EnableGpuPriority)
-                {
-                    string mmcssMsg;
-                    _monitorService.SystemTweaks.SetMmcssGamingPriority(true, out mmcssMsg);
-                }
-                if (_monitorService.Settings.EnablePowerPlanSwitching)
-                {
-                    _monitorService.PowerService.SetHighPerformanceScheme();
-                }
-                if (_monitorService.Settings.EnableLaptopThermalGuard)
-                {
-                    string coolerMsg;
-                    _monitorService.PowerService.EnableLaptopThermalGuard(out coolerMsg);
-                }
                 if (_monitorService.Settings.IsFpsMeterEnabled)
                 {
                     ZenithOptimizer.UI.FpsMeterOverlay.Instance.Show();
                 }
                 else
                 {
-                    ZenithOptimizer.UI.FpsMeterOverlay.Instance.Initialize();
+                    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(delegate
+                    {
+                        ZenithOptimizer.UI.FpsMeterOverlay.Instance.Initialize();
+                    }));
                 }
 
                 // Restore Tool Active States from Settings
@@ -169,9 +198,14 @@ namespace ZenithOptimizer
                     bool shouldBeDark = _monitorService.Settings.Theme.Equals("Dark", StringComparison.OrdinalIgnoreCase);
                     if (shouldBeDark != _isDarkMode)
                     {
-                        SetThemeMode(shouldBeDark);
+                        SetThemeMode(shouldBeDark, false);
                     }
                 }
+                if (BtnToggleFpsOverlay != null)
+                {
+                    BtnToggleFpsOverlay.Content = ZenithOptimizer.UI.FpsMeterOverlay.Instance.IsVisible ? "FPS Overlay · On" : "FPS Overlay";
+                }
+                SyncActionButtonVisuals();
             }
             finally
             {
@@ -231,9 +265,15 @@ namespace ZenithOptimizer
                 }
             }
 
+            bool isLogsTab = tab == "Logs";
+            if (MainScrollViewer != null)
+            {
+                MainScrollViewer.Visibility = isLogsTab ? Visibility.Collapsed : Visibility.Visible;
+            }
+
             if (targetView != null)
             {
-                if (MainScrollViewer != null)
+                if (!isLogsTab && MainScrollViewer != null)
                 {
                     MainScrollViewer.ScrollToTop();
                 }
@@ -277,6 +317,11 @@ namespace ZenithOptimizer
         {
             if (_isLoadingSettings || _monitorService == null || _monitorService.Settings == null) return;
 
+            bool prevAudio = _monitorService.Settings.EnableAudioStabilization;
+            bool prevDvr = _monitorService.Settings.DisableGameDVR;
+            bool prevGpuPrio = _monitorService.Settings.EnableGpuPriority;
+            bool prevTimer = _monitorService.Settings.EnableHighPrecisionTimer;
+
             _monitorService.Settings.AutoOptimizeOnGameLaunch = ChkAutoOptimize.IsChecked == true;
             _monitorService.Settings.EnableHighPrecisionTimer = ChkTweakTimer.IsChecked == true;
             _monitorService.Settings.EnableAudioStabilization = ChkAudioStabilization.IsChecked == true;
@@ -298,42 +343,64 @@ namespace ZenithOptimizer
                 }
                 if (prevCooler != _monitorService.Settings.EnableLaptopThermalGuard)
                 {
-                    string coolerMsg;
-                    if (_monitorService.Settings.EnableLaptopThermalGuard)
+                    bool enableCooler = _monitorService.Settings.EnableLaptopThermalGuard;
+                    System.Threading.Tasks.Task.Run(delegate
                     {
-                        _monitorService.PowerService.EnableLaptopThermalGuard(out coolerMsg);
-                    }
-                    else
-                    {
-                        _monitorService.PowerService.RestoreLaptopThermalGuard(out coolerMsg);
-                    }
-                    Log(coolerMsg);
+                        string coolerMsg;
+                        if (enableCooler)
+                        {
+                            _monitorService.PowerService.EnableLaptopThermalGuard(out coolerMsg);
+                        }
+                        else
+                        {
+                            _monitorService.PowerService.RestoreLaptopThermalGuard(out coolerMsg);
+                        }
+                        Log(coolerMsg);
+                    });
                 }
             }
 
-            if (_monitorService.Settings.EnableHighPrecisionTimer)
+            if (prevTimer != _monitorService.Settings.EnableHighPrecisionTimer)
             {
-                _monitorService.TimerEngine.EnableHighResolution();
-            }
-            else
-            {
-                _monitorService.TimerEngine.RestoreResolution();
-            }
-
-            // Apply GameDVR toggle immediately
-            string dvrMsg;
-            _monitorService.SystemTweaks.SetGameDvrDisabled(_monitorService.Settings.DisableGameDVR, out dvrMsg);
-
-            // Apply MMCSS GPU priority immediately if requested
-            string mmcssMsg;
-            _monitorService.SystemTweaks.SetMmcssGamingPriority(_monitorService.Settings.EnableGpuPriority, out mmcssMsg);
-
-            if (_monitorService.Settings.EnableAudioStabilization)
-            {
-                _monitorService.SystemTweaks.StabilizeAudioEngine();
+                if (_monitorService.ActiveProfile != null && _monitorService.Settings.EnableHighPrecisionTimer)
+                {
+                    _monitorService.TimerEngine.EnableHighResolution();
+                }
+                else if (!_monitorService.Settings.EnableHighPrecisionTimer)
+                {
+                    _monitorService.TimerEngine.RestoreResolution();
+                }
             }
 
-            _monitorService.Settings.Save();
+            // Apply only changed OS registry/process tweaks asynchronously off the UI thread
+            bool dvrChanged = prevDvr != _monitorService.Settings.DisableGameDVR;
+            bool gpuPrioChanged = prevGpuPrio != _monitorService.Settings.EnableGpuPriority;
+            bool audioChanged = !prevAudio && _monitorService.Settings.EnableAudioStabilization;
+            bool newDvr = _monitorService.Settings.DisableGameDVR;
+            bool newGpuPrio = _monitorService.Settings.EnableGpuPriority;
+
+            System.Threading.Tasks.Task.Run(delegate
+            {
+                try
+                {
+                    if (dvrChanged)
+                    {
+                        string dvrMsg;
+                        _monitorService.SystemTweaks.SetGameDvrDisabled(newDvr, out dvrMsg);
+                    }
+                    if (gpuPrioChanged)
+                    {
+                        string mmcssMsg;
+                        _monitorService.SystemTweaks.SetMmcssGamingPriority(newGpuPrio, out mmcssMsg);
+                    }
+                    if (audioChanged)
+                    {
+                        _monitorService.SystemTweaks.StabilizeAudioEngine();
+                    }
+                    _monitorService.Settings.Save();
+                }
+                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine("[MainWindow.OptionChanged] " + exDiag.Message); }
+            });
         }
 
         private void BtnToggleFpsOverlay_Click(object sender, RoutedEventArgs e)
@@ -342,7 +409,7 @@ namespace ZenithOptimizer
             bool on = ZenithOptimizer.UI.FpsMeterOverlay.Instance.IsVisible;
             if (BtnToggleFpsOverlay != null)
             {
-                BtnToggleFpsOverlay.Content = on ? "FPS Overlay [Active]" : "FPS Overlay [F10]";
+                BtnToggleFpsOverlay.Content = on ? "FPS Overlay · On" : "FPS Overlay";
             }
             string msg = on 
                 ? "On-Screen FPS Meter Active [F10] • [Ctrl+F10] to Reposition" 
@@ -355,10 +422,12 @@ namespace ZenithOptimizer
         {
             long freedBytes = _monitorService.MemoryService.PurgeSafeBackgroundMemory();
             double freedMb = Math.Round((double)freedBytes / (1024 * 1024), 1);
-            string statusMsg = string.Format("Safely trimmed {0} MB from idle background apps without touching active games.", freedMb > 0 ? freedMb.ToString() : "50+");
+            string statusMsg = freedMb > 0
+                ? string.Format("Safely trimmed {0:0.0} MB from idle background apps without touching active games.", freedMb)
+                : "Memory already optimal (0 MB trimmed; active games and graphics surfaces protected).";
             TxtPurgeStatus.Text = statusMsg;
             Log(statusMsg);
-            ShowNotificationBanner(string.Format("Trimmed {0} MB idle RAM", freedMb > 0 ? freedMb.ToString() : "50+"), "emerald");
+            ShowNotificationBanner(freedMb > 0 ? string.Format("Trimmed {0:0.0} MB idle RAM", freedMb) : "Memory optimal (0 MB trimmed)", "emerald");
         }
 
         private void BtnRestoreDefaults_Click(object sender, RoutedEventArgs e)
@@ -373,6 +442,7 @@ namespace ZenithOptimizer
             {
                 _monitorService.RestoreAllDefaults();
                 UpdateInitialStates();
+                ResetActionButtonsAndToolVisuals();
                 Log("User triggered full default restoration. All settings reset to stock Windows.");
                 ShowNotificationBanner("All Windows system defaults restored", "cooling");
                 UpdateEnginePulseBadge("Stock Defaults Restored", Color.FromRgb(148, 163, 184));
@@ -413,44 +483,6 @@ namespace ZenithOptimizer
             TxtBsConfigStatus.Text = message;
             Log(message);
             ShowNotificationBanner(message, "cooling");
-        }
-
-        private void TxtSearchGames_TextChanged(object sender, TextChangedEventArgs e)
-        {
-            if (TxtSearchPlaceholder != null)
-            {
-                TxtSearchPlaceholder.Visibility = (TxtSearchGames != null && !string.IsNullOrEmpty(TxtSearchGames.Text))
-                    ? Visibility.Collapsed
-                    : Visibility.Visible;
-            }
-            if (BtnClearSearch != null)
-            {
-                BtnClearSearch.Visibility = (TxtSearchGames != null && !string.IsNullOrEmpty(TxtSearchGames.Text))
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-            }
-            PopulateGameProfiles();
-        }
-
-        private void TxtSearchGames_PreviewKeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Escape)
-            {
-                if (TxtSearchGames != null)
-                {
-                    TxtSearchGames.Text = string.Empty;
-                }
-                e.Handled = true;
-            }
-        }
-
-        private void BtnClearSearch_Click(object sender, RoutedEventArgs e)
-        {
-            if (TxtSearchGames != null)
-            {
-                TxtSearchGames.Text = string.Empty;
-                TxtSearchGames.Focus();
-            }
         }
     }
 }

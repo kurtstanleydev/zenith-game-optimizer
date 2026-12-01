@@ -36,63 +36,200 @@ namespace ZenithOptimizer
             });
         }
 
-        private void BtnManualBoost_Click(object sender, RoutedEventArgs e)
-        {
-            _monitorService.TimerEngine.EnableHighResolution();
-            _monitorService.PowerService.SetHighPerformanceScheme();
-            _monitorService.SystemTweaks.StabilizeAudioEngine();
-            long freed = _monitorService.MemoryService.PurgeSafeBackgroundMemory();
-            double mb = Math.Round((double)freed / (1024 * 1024), 1);
+        private bool? _lastSyncedBoostActive;
+        private bool? _lastSyncedCoolingActive;
+        private string _lastSyncedViewMode;
+        private Style _cachedSecondaryBtnStyle;
+        private Style _cachedAccentBtnStyle;
 
-            if (DashHeroTitle != null) DashHeroTitle.Text = "High-Performance Gaming Mode Active";
-            if (DashHeroDesc != null) DashHeroDesc.Text = "PC is fully boosted: 0.500ms input response active, audio shield enabled, High Performance power mode engaged, and background RAM cleaned.";
-            if (BtnManualBoost != null)
+        internal void InvalidateActionVisualCache()
+        {
+            _lastSyncedBoostActive = null;
+            _lastSyncedCoolingActive = null;
+            _lastSyncedViewMode = null;
+            _lastProfilesRenderSignature = null;
+        }
+
+        internal void SyncActionButtonVisuals()
+        {
+            if (_monitorService == null) return;
+
+            bool boostActive = _monitorService.IsManualBoostActive;
+            if (BtnManualBoost != null && (!_lastSyncedBoostActive.HasValue || _lastSyncedBoostActive.Value != boostActive))
             {
-                BtnManualBoost.Content = "Boosted (Active)";
-                BtnManualBoost.Style = (Style)FindResource("SecondaryBtn");
+                _lastSyncedBoostActive = boostActive;
+                if (boostActive)
+                {
+                    if (_cachedSecondaryBtnStyle == null) _cachedSecondaryBtnStyle = (Style)FindResource("SecondaryBtn");
+                    BtnManualBoost.Content = "Boosted";
+                    BtnManualBoost.Style = _cachedSecondaryBtnStyle;
+                    BtnManualBoost.Background = FrozenTheme.EmeraldBgBrush;
+                    BtnManualBoost.BorderBrush = FrozenTheme.EmeraldBrush;
+                    BtnManualBoost.Foreground = FrozenTheme.EmeraldBrush;
+                }
+                else
+                {
+                    if (_cachedAccentBtnStyle == null) _cachedAccentBtnStyle = (Style)FindResource("AccentBtn");
+                    BtnManualBoost.Content = "Boost System";
+                    BtnManualBoost.Style = _cachedAccentBtnStyle;
+                    BtnManualBoost.ClearValue(Button.BackgroundProperty);
+                    BtnManualBoost.ClearValue(Button.BorderBrushProperty);
+                    BtnManualBoost.ClearValue(Button.ForegroundProperty);
+                }
             }
 
-            Log(string.Format("Manual PC Boost triggered. 0.5ms Timer, Audio Shield & High Performance mode engaged. Reclaimed {0} MB RAM.", mb > 0 ? mb.ToString() : "50+"));
-            ShowNotificationBanner(string.Format("System Boost Active: 0.500ms Timer, Audio Shield & High Performance engaged (Freed {0} MB RAM)", mb > 0 ? mb.ToString() : "50+"), "boost");
-            UpdateEnginePulseBadge("Boosted (0.500ms Active)", Color.FromRgb(16, 185, 129));
+            bool coolingActive = _monitorService.PowerService.IsInstantCooldownActive();
+            if (!_lastSyncedCoolingActive.HasValue || _lastSyncedCoolingActive.Value != coolingActive)
+            {
+                _lastSyncedCoolingActive = coolingActive;
+                ApplyCooldownButtonStyle(BtnCooldownNow, coolingActive, "Cooling", "Cooldown");
+                ApplyCooldownButtonStyle(BtnCooldownView, coolingActive, "Cooling", "Rapid Cooldown");
+            }
+        }
+
+        private void ApplyCooldownButtonStyle(Button btn, bool active, string activeText, string idleText)
+        {
+            if (btn == null) return;
+            btn.Content = active ? activeText : idleText;
+            if (active)
+            {
+                btn.Background = FrozenTheme.BlueBgBrush;
+                btn.BorderBrush = FrozenTheme.BlueBrush;
+                btn.Foreground = FrozenTheme.BlueBrush;
+            }
+            else
+            {
+                btn.ClearValue(Button.BackgroundProperty);
+                btn.ClearValue(Button.BorderBrushProperty);
+                btn.ClearValue(Button.ForegroundProperty);
+            }
+        }
+
+        internal void ResetActionButtonsAndToolVisuals()
+        {
+            _toolActiveStates.Clear();
+            SaveToolStates();
+            InvalidateActionVisualCache();
+            SyncActionButtonVisuals();
+            PopulateGameProfiles();
+            UpdateLatencyReductionBadge();
+        }
+
+        private void SetThermalGuardToggleVisual(bool enabled)
+        {
+            bool prevLoading = _isLoadingSettings;
+            _isLoadingSettings = true;
+            try
+            {
+                if (ChkLaptopCooler != null) ChkLaptopCooler.IsChecked = enabled;
+                if (_trayCoolerMenuItem != null) _trayCoolerMenuItem.Checked = enabled;
+            }
+            finally
+            {
+                _isLoadingSettings = prevLoading;
+            }
+        }
+
+        private void BtnManualBoost_Click(object sender, RoutedEventArgs e)
+        {
+            if (_monitorService.IsManualBoostActive)
+            {
+                string disengageMsg;
+                _monitorService.DisengageManualBoost(out disengageMsg);
+                SyncActionButtonVisuals();
+                UpdateLatencyReductionBadge();
+
+                if (DashHeroTitle != null) DashHeroTitle.Text = "Game Library";
+                if (DashHeroDesc != null)
+                {
+                    DashHeroDesc.Text = (_monitorService.Settings != null && _monitorService.Settings.AutoOptimizeOnGameLaunch)
+                        ? "Auto-boost active on game launch"
+                        : "Manual boost mode";
+                }
+
+                Log(disengageMsg);
+                ShowNotificationBanner("Manual Boost disengaged", "info");
+                UpdateEnginePulseBadge("Ready", Color.FromRgb(16, 185, 129));
+                return;
+            }
+
+            if (_monitorService.PowerService.IsInstantCooldownActive())
+            {
+                string coolRestoreMsg;
+                _monitorService.PowerService.RestoreLaptopThermalGuard(out coolRestoreMsg);
+                _monitorService.Settings.EnableLaptopThermalGuard = false;
+                _monitorService.Settings.Save();
+                SetThermalGuardToggleVisual(false);
+            }
+
+            long freed;
+            string statusMsg;
+            _monitorService.EngageManualBoost(out freed, out statusMsg);
+            double mb = Math.Round((double)freed / (1024 * 1024), 1);
+
+            SyncActionButtonVisuals();
+            UpdateLatencyReductionBadge();
+
+            if (DashHeroTitle != null) DashHeroTitle.Text = "High-Performance Gaming Mode Active";
+            if (DashHeroDesc != null) DashHeroDesc.Text = "0.500 ms timer, audio shield, and High Performance power scheme active.";
+
+            Log(statusMsg);
+            ShowNotificationBanner("System Boost Active (" + (mb > 0 ? ("Freed " + mb.ToString("0.0") + " MB RAM") : "Memory Optimal") + ")", "boost");
+            UpdateEnginePulseBadge("Boosted", Color.FromRgb(16, 185, 129));
         }
 
         private void BtnInstantCooldown_Click(object sender, RoutedEventArgs e)
         {
+            if (_monitorService.PowerService.IsInstantCooldownActive())
+            {
+                string restoreMsg;
+                _monitorService.PowerService.RestoreLaptopThermalGuard(out restoreMsg);
+                _monitorService.Settings.EnableLaptopThermalGuard = false;
+                _monitorService.Settings.Save();
+                SetThermalGuardToggleVisual(false);
+                SyncActionButtonVisuals();
+
+                if (DashHeroTitle != null) DashHeroTitle.Text = "Game Library";
+                if (DashHeroDesc != null)
+                {
+                    DashHeroDesc.Text = (_monitorService.Settings != null && _monitorService.Settings.AutoOptimizeOnGameLaunch)
+                        ? "Auto-boost active on game launch"
+                        : "Manual boost mode";
+                }
+
+                Log(restoreMsg);
+                ShowNotificationBanner("Cooldown disengaged · Standard thermals restored", "info");
+                UpdateEnginePulseBadge("Ready", Color.FromRgb(16, 185, 129));
+                return;
+            }
+
+            if (_monitorService.IsManualBoostActive)
+            {
+                string disengageMsg;
+                _monitorService.DisengageManualBoost(out disengageMsg);
+            }
+
             string msg;
-            bool ok = _monitorService.PowerService.EngageInstantCooldown(out msg);
+            _monitorService.PowerService.EngageInstantCooldown(out msg);
             long freed = _monitorService.MemoryService.PurgeSafeBackgroundMemory();
             double mb = Math.Round((double)freed / (1024 * 1024), 1);
 
             _monitorService.Settings.EnableLaptopThermalGuard = true;
-            if (ChkLaptopCooler != null)
-            {
-                ChkLaptopCooler.IsChecked = true;
-            }
-            if (_trayCoolerMenuItem != null)
-            {
-                _trayCoolerMenuItem.Checked = true;
-            }
+            _monitorService.Settings.Save();
+            SetThermalGuardToggleVisual(true);
+            SyncActionButtonVisuals();
 
             if (DashHeroTitle != null) DashHeroTitle.Text = "Laptop Cooldown Mode Active";
-            if (DashHeroDesc != null) DashHeroDesc.Text = "Active ACPI fan cooling engaged, CPU capped at 80% to dump heat, Turbo voltage spikes cut, and background apps trimmed.";
-            if (BtnCooldownNow != null)
-            {
-                BtnCooldownNow.Content = "Cooling (Active)";
-            }
-            if (BtnCooldownView != null)
-            {
-                BtnCooldownView.Content = "Cooling (Active)";
-            }
+            if (DashHeroDesc != null) DashHeroDesc.Text = "Active ACPI cooling engaged with 80% CPU ceiling to reduce temperatures.";
 
-            Log(string.Format("Instant Laptop Cooldown engaged: ACPI active fans spinning, CPU capped at 80%, Turbo spikes cut. Freed {0} MB idle RAM.", mb > 0 ? mb.ToString() : "50+"));
-            ShowNotificationBanner(string.Format("Laptop Cooldown Active: ACPI fans engaged, CPU capped at 80% (Freed {0} MB RAM)", mb > 0 ? mb.ToString() : "50+"), "cooling");
-            UpdateEnginePulseBadge("Thermal Cooldown Active", Color.FromRgb(56, 189, 248));
+            Log(msg);
+            ShowNotificationBanner("Laptop Cooldown Active (" + (mb > 0 ? ("Freed " + mb.ToString("0.0") + " MB RAM") : "Memory Optimal") + ")", "cooling");
+            UpdateEnginePulseBadge("Cooling", Color.FromRgb(59, 130, 246));
 
             if (_notifyIcon != null)
             {
-                _notifyIcon.ShowBalloonTip(1500, "Zenith Laptop Cooldown", 
-                    "Active fan cooling engaged & CPU voltage dropped. Temperatures dropping rapidly.", 
+                _notifyIcon.ShowBalloonTip(1500, "Zenith Laptop Cooldown",
+                    "Active fan cooling engaged with 80% CPU cap.",
                     System.Windows.Forms.ToolTipIcon.Info);
             }
         }
@@ -174,6 +311,7 @@ namespace ZenithOptimizer
                         }
                     }
 
+                    SaveToolStates();
                     PopulateGameProfiles();
                     UpdateLatencyReductionBadge();
                     ShowNotificationBanner(string.Format("Profile imported. Loaded {0} tools from {1}", loadedTools, Path.GetFileName(ofd.FileName)));
@@ -188,15 +326,21 @@ namespace ZenithOptimizer
         private void UpdateViewSwitcherVisuals(string viewMode)
         {
             if (BtnViewCards == null || BtnViewList == null) return;
+            if (string.Equals(_lastSyncedViewMode, viewMode, StringComparison.Ordinal)) return;
+            _lastSyncedViewMode = viewMode;
 
             bool isCards = viewMode == "Cards";
-            BtnViewCards.Background = isCards ? (SolidColorBrush)FindResource("AccentAction") : Brushes.Transparent;
-            BtnViewCards.Foreground = isCards ? (SolidColorBrush)FindResource("AccentActionFg") : (SolidColorBrush)FindResource("TextSecondary");
-            BtnViewCards.FontWeight = isCards ? FontWeights.SemiBold : FontWeights.Normal;
+            Brush activeBg = (Brush)FindResource("BgCard");
+            Brush activeFg = (Brush)FindResource("TextPrimary");
+            Brush inactiveFg = (Brush)FindResource("TextMuted");
 
-            BtnViewList.Background = !isCards ? (SolidColorBrush)FindResource("AccentAction") : Brushes.Transparent;
-            BtnViewList.Foreground = !isCards ? (SolidColorBrush)FindResource("AccentActionFg") : (SolidColorBrush)FindResource("TextSecondary");
-            BtnViewList.FontWeight = !isCards ? FontWeights.SemiBold : FontWeights.Normal;
+            BtnViewCards.Background = isCards ? activeBg : Brushes.Transparent;
+            BtnViewCards.Foreground = isCards ? activeFg : inactiveFg;
+            BtnViewCards.FontWeight = isCards ? FontWeights.SemiBold : FontWeights.Medium;
+
+            BtnViewList.Background = !isCards ? activeBg : Brushes.Transparent;
+            BtnViewList.Foreground = !isCards ? activeFg : inactiveFg;
+            BtnViewList.FontWeight = !isCards ? FontWeights.SemiBold : FontWeights.Medium;
         }
 
         private bool _isUpdatingSortVisuals = false;
