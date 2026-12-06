@@ -51,6 +51,7 @@ namespace ZenithOptimizer.Services.Launcher
         private static readonly Dictionary<string, ImageSource> _iconCache = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, string> _resolvedPathCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private static readonly object _iconCacheLock = new object();
+        private static readonly object _shellIconLock = new object();
 
         public static void ClearCache()
         {
@@ -118,7 +119,11 @@ namespace ZenithOptimizer.Services.Launcher
             IntPtr hIcon = IntPtr.Zero;
             try
             {
-                IntPtr res = SHGetFileInfo(resolvedPath, 0, ref shinfo, (uint)Marshal.SizeOf(shinfo), SHGFI_ICON | SHGFI_LARGEICON);
+                IntPtr res;
+                lock (_shellIconLock)
+                {
+                    res = SHGetFileInfo(resolvedPath, 0, ref shinfo, (uint)Marshal.SizeOf(shinfo), SHGFI_ICON | SHGFI_LARGEICON);
+                }
                 hIcon = shinfo.hIcon;
                 if (res != IntPtr.Zero && hIcon != IntPtr.Zero)
                 {

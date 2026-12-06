@@ -83,7 +83,7 @@
                         </Border>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Text="ZENITH" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" />
-                            <TextBlock x:Name="TxtBrandVersion" Text="OPTIMIZER · v3.2.0" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" />
+                            <TextBlock x:Name="TxtBrandVersion" Text="OPTIMIZER · v3.3.0" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" />
                         </StackPanel>
                     </StackPanel>
                     <Button x:Name="BtnThemeToggle" Grid.Column="1" Style="{StaticResource GhostBtn}" Width="30" Height="30" Padding="0" Click="BtnThemeToggle_Click" ToolTip="Switch to Light Mode" WindowChrome.IsHitTestVisibleInChrome="True">
@@ -643,7 +643,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="TxtFooterStatus" Grid.Column="0" Text="Zenith Ready · 0.500 ms" FontSize="11" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="TxtFooterVersion" Grid.Column="1" Text="Zenith v3.2.0 · Win32 Native" FontSize="10.5" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="TxtFooterVersion" Grid.Column="1" Text="Zenith v3.3.0 · Win32 Native" FontSize="10.5" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" />
                 </Grid>
             </Border>
         </Grid>

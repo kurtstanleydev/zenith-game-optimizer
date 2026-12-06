@@ -131,8 +131,8 @@ namespace ZenithOptimizer.Services.Launcher
         public static bool DetectRoblox(out string detectedPath)
         {
             detectedPath = null;
-            string sc = FindShortcut("Roblox Player", "Roblox");
-            if (!string.IsNullOrEmpty(sc))
+            string sc = FindShortcut("Roblox Player");
+            if (!string.IsNullOrEmpty(sc) && sc.IndexOf("Studio", StringComparison.OrdinalIgnoreCase) < 0)
             {
                 detectedPath = sc;
                 return true;

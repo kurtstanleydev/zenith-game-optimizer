@@ -50,7 +50,6 @@ namespace ZenithOptimizer
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            _monitorService.LoadSavedCustomProfiles();
             UpdateInitialStates();
             PopulateGameProfiles();
             RefreshInstalledGamesAsync(false, false);
@@ -130,31 +129,21 @@ namespace ZenithOptimizer
                 }
                 catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine("[MainWindow.Loaded.Bg] " + exDiag.Message); }
 
-                // Ensure Roblox Zero-Drawback Performance Suite is configured by default
+                // Ensure Roblox Zero-Drawback Performance Suite is configured by default (skip write if already active)
                 try
                 {
                     string robloxDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox");
-                    if (Directory.Exists(robloxDir))
+                    if (Directory.Exists(robloxDir) && !_monitorService.GameTuner.IsRobloxZeroDrawbackPerformanceSuiteActive())
                     {
                         string msg;
-                        var rbxTuner = new Services.Tuners.RobloxTuner();
-                        rbxTuner.ApplyRobloxZeroDrawbackPerformanceSuite(out msg);
+                        _monitorService.GameTuner.Roblox.ApplyRobloxZeroDrawbackPerformanceSuite(out msg);
                     }
                 }
                 catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
             });
 
-            // Trim initial JIT and startup allocations to keep working set ultralight
-            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => _monitorService.MemoryService.TrimSelfMemory()));
-
-            // Schedule post-render purge once DirectX visual buffers and assemblies are fully settled (T+2s)
-            System.Threading.Tasks.Task.Delay(2000).ContinueWith(_ =>
-            {
-                if (Dispatcher != null && !Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
-                {
-                    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => _monitorService.MemoryService.TrimSelfMemory()));
-                }
-            });
+            // Single background self-trim once startup allocations settle (never blocks WPF UI thread)
+            System.Threading.Tasks.Task.Delay(2500).ContinueWith(_ => _monitorService.MemoryService.TrimSelfMemory());
         }
 
         private void UpdateInitialStates()
