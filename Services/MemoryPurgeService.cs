@@ -158,7 +158,7 @@ namespace ZenithOptimizer.Services
         // Processes that must NEVER have their working set evicted (active games, anti-cheat, DWM, Intel UMA/GPU, OS core)
         private static readonly string[] ProtectedGameAndSystemNames = new string[]
         {
-            "hd-player", "bluestacks", "bstksvc",
+            "hd-player", "bluestacks", "bstksvc", "hd-adb", "hd-agent", "bstkdrv",
             "valorant-win64-shipping", "valorant", "vgc", "vgtray",
             "league of legends", "leagueclientux", "leagueclient",
             "tekkengame-win64-shipping", "tekkengame", "polaris-win64-shipping", "polaris",
@@ -166,7 +166,8 @@ namespace ZenithOptimizer.Services
             "bb-probe", "bloodborne", "play bloodborne", "acu", "ac4bfsp", "ac4bfmp", "magicchessgogo", "moontonmcgglauncher",
             "easyanticheat", "beservice", "battleye", "faceit",
             "dwm", "explorer", "audiodg", "csrss", "lsass", "smss", "wininit", "services", "system", "svchost",
-            "memory compression", "registry", "msmpeng", "igfx", "igcctray", "intelcphdcpsvc", "nvdisplay", "nvcontainer", "amdrsserv", "radeonsoftware"
+            "memory compression", "registry", "msmpeng", "igfx", "igcctray", "intelcphdcpsvc", "nvdisplay", "nvcontainer", "amdrsserv", "radeonsoftware",
+            "elan", "etdctrl", "syntp", "lghub", "razer", "logi", "steelseries", "corsair"
         };
 
         // Explicit allowlist of heavy non-game background desktop helpers safe to trim when NOT in the foreground
@@ -473,13 +474,8 @@ namespace ZenithOptimizer.Services
             try
             {
                 GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
-                GC.WaitForPendingFinalizers();
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
-
-                IntPtr hSelf = GetCurrentProcess();
-                EmptyWorkingSetRaw(hSelf);
-                SetProcessWorkingSetSize(hSelf, new IntPtr(-1), new IntPtr(-1));
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, true, true);
+                SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
             }
             catch (Exception exDiag) { Debug.WriteLine("[MemoryPurge] TrimCurrentProcessMemory error: " + exDiag.Message); }
         }

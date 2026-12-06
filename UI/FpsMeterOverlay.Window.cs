@@ -72,6 +72,7 @@ namespace ZenithOptimizer.UI
                 AllowsTransparency = true,
                 Background = Brushes.Transparent,
                 Topmost = true,
+                ShowActivated = false,
                 ShowInTaskbar = false,
                 SizeToContent = SizeToContent.WidthAndHeight,
                 MinWidth = 175,

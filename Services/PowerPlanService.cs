@@ -15,10 +15,8 @@ namespace ZenithOptimizer.Services
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct REASON_CONTEXT
         {
-            public uint Version;
-            public uint Flags;
-            [MarshalAs(UnmanagedType.LPWStr)]
-            public string SimpleReasonString;
+            public uint Version, Flags;
+            [MarshalAs(UnmanagedType.LPWStr)] public string SimpleReasonString;
             public ulong Pad1;
             public IntPtr Pad2;
         }
@@ -60,6 +58,8 @@ namespace ZenithOptimizer.Services
         private static readonly Guid SysCoolPolicyGuid = new Guid("94d3a615-a899-4ac5-ae2b-e4d8f634367f");
         public static readonly Guid ProcThrottleMaxGuid = new Guid("bc5038f7-23e0-4960-96da-33abaf5935ec");
         public static readonly Guid PerfBoostModeGuid = new Guid("be337238-0d82-4146-a960-4f3749d470c7");
+        private static readonly Guid SubUsbGuid = new Guid("2a737441-1930-4402-8d77-b2bebba308a3");
+        public static readonly Guid UsbSelectiveSuspendGuid = new Guid("48e6b7a6-50f5-4782-a5d4-53bb8f07e226");
 
         private struct ProcessorSettingValue
         {
@@ -183,19 +183,10 @@ namespace ZenithOptimizer.Services
                 if (_powerRequestHandle != IntPtr.Zero) return true;
                 try
                 {
-                    var ctx = new REASON_CONTEXT
-                    {
-                        Version = POWER_REQUEST_CONTEXT_VERSION,
-                        Flags = POWER_REQUEST_CONTEXT_SIMPLE_STRING,
-                        SimpleReasonString = "Zenith Game Optimizer Active Match"
-                    };
+                    var ctx = new REASON_CONTEXT { Version = POWER_REQUEST_CONTEXT_VERSION, Flags = POWER_REQUEST_CONTEXT_SIMPLE_STRING, SimpleReasonString = "Zenith Game Optimizer Active Match" };
                     IntPtr h = PowerCreateRequest(ref ctx);
                     if (h == IntPtr.Zero || h == InvalidHandleValue) return false;
-                    if (!PowerSetRequest(h, PowerRequestExecutionRequired))
-                    {
-                        CloseHandle(h);
-                        return false;
-                    }
+                    if (!PowerSetRequest(h, PowerRequestExecutionRequired)) { CloseHandle(h); return false; }
                     _powerRequestHandle = h;
                     return true;
                 }
@@ -206,11 +197,7 @@ namespace ZenithOptimizer.Services
         public void ReleaseExecutionPowerRequest()
         {
             IntPtr h;
-            lock (_powerLock)
-            {
-                h = _powerRequestHandle;
-                _powerRequestHandle = IntPtr.Zero;
-            }
+            lock (_powerLock) { h = _powerRequestHandle; _powerRequestHandle = IntPtr.Zero; }
             if (h == IntPtr.Zero) return;
             try { PowerClearRequest(h, PowerRequestExecutionRequired); }
             catch (Exception ex) { Debug.WriteLine("[PowerPlan] PowerClearRequest error: " + ex.Message); }
@@ -245,6 +232,7 @@ namespace ZenithOptimizer.Services
                     }
 
                     AcquireExecutionPowerRequest();
+                    DisableAcUsbSelectiveSuspend();
                     if (_isThermalGuardActive) { string dummy; EnableLaptopThermalGuard(out dummy); }
                     else ApplySettingsWithFallback(GamingPowerSettings);
                     return switched;
@@ -330,6 +318,21 @@ namespace ZenithOptimizer.Services
                 sb.AppendFormat("/setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 {0} {1} & powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 {0} {2} & ", settings[i].SettingGuid, settings[i].AcValue, settings[i].DcValue);
             sb.Append("powercfg /setactive SCHEME_CURRENT");
             RunPowerProcess("cmd.exe", "/c powercfg " + sb.ToString());
+        }
+
+        private void DisableAcUsbSelectiveSuspend()
+        {
+            try
+            {
+                Guid active = GetActiveSchemeGuid();
+                if (active == Guid.Empty) return;
+                Guid sub = SubUsbGuid, set = UsbSelectiveSuspendGuid;
+                uint curAc;
+                if (PowerReadACValueIndex(IntPtr.Zero, ref active, ref sub, ref set, out curAc) == 0 && curAc == 0) return;
+                if (PowerWriteACValueIndex(IntPtr.Zero, ref active, ref sub, ref set, 0) == 0)
+                    PowerSetActiveScheme(IntPtr.Zero, ref active);
+            }
+            catch (Exception exDiag) { Debug.WriteLine("[PowerPlan] DisableAcUsbSelectiveSuspend error: " + exDiag.Message); }
         }
 
         private void ApplySettingsWithFallback(ProcessorSettingValue[] settings) { if (!SetProcessorSettingsBatched(settings)) FallbackPowerCfg(settings); }

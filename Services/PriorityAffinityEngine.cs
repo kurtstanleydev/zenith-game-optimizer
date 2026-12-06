@@ -472,7 +472,7 @@ namespace ZenithOptimizer.Services
                 {
                     using (Process p = Process.GetProcessById((int)pid))
                     {
-                        if (!p.HasExited && p.PriorityClass == ProcessPriorityClass.AboveNormal)
+                        if (!p.HasExited && (p.PriorityClass == ProcessPriorityClass.AboveNormal || p.PriorityClass == ProcessPriorityClass.High))
                         {
                             p.PriorityClass = ProcessPriorityClass.Normal;
                         }

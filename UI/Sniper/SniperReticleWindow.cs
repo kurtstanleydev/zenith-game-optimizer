@@ -50,6 +50,7 @@ namespace ZenithOptimizer.UI.Sniper
                 AllowsTransparency = true,
                 Background = Brushes.Transparent,
                 Topmost = true,
+                ShowActivated = false,
                 ShowInTaskbar = false,
                 Width = 48,
                 Height = 48,

@@ -361,6 +361,8 @@ namespace ZenithOptimizer
             if (Dispatcher == null || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
             Dispatcher.BeginInvoke(new Action(delegate
             {
+                if (UI.FpsMeterOverlay.Instance.IsVisible && !UI.FpsMeterOverlay.Instance.IsClickThrough)
+                    UI.FpsMeterOverlay.Instance.Lock();
                 Log(string.Format(">>> Game Detected: {0}. Engaged 0.500ms timer, audio shield, and priority.", profile.Name));
                 PopulateGameProfiles();
             }));

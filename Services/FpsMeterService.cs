@@ -206,7 +206,7 @@ namespace ZenithOptimizer.Services
                 _meterThread = new Thread(MeterWorkerLoop)
                 {
                     IsBackground = true,
-                    Priority = ThreadPriority.AboveNormal,
+                    Priority = ThreadPriority.BelowNormal,
                     Name = "ZenithFpsMeterWorker"
                 };
                 _meterThread.Start();
@@ -395,7 +395,7 @@ namespace ZenithOptimizer.Services
                             }
                             else Thread.Sleep(Math.Max(1, (int)(1000.0 / Math.Max(30.0, _monitorRefreshRate))));
                         }
-                        else Thread.Sleep(2);
+                        else Thread.Sleep(Math.Max(4, (int)(500.0 / Math.Max(60.0, _monitorRefreshRate))));
                     }
                     catch (ThreadInterruptedException) { break; }
                     catch (ObjectDisposedException) { break; }
