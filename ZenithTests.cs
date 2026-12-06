@@ -3838,6 +3838,65 @@ namespace ZenithOptimizer.Tests
                 Console.WriteLine("FAIL: " + ex.Message);
                 failed++;
             }
+
+            // TEST 68: Zero-WMI Native Topology/VT-x, Zero-Focus-Steal Overlays, USB Suspend Guard & HID Protection
+            try
+            {
+                Console.Write("[TEST 68] Zero-WMI Native APIs, Zero-Focus Overlays, USB Suspend Guard & HID Protection: ");
+
+                // 1. Native Win32 processor topology & VT-x check without loading System.Management
+                int phys68, logi68;
+                SystemTelemetry.GetProcessorTopology(out phys68, out logi68);
+                bool topoOk = phys68 > 0 && logi68 == Environment.ProcessorCount;
+
+                var bsTuner68 = new ZenithOptimizer.Services.Tuners.BlueStacksTuner(new BlueStacksOptimizer());
+                bool vtEn68; string vtDet68;
+                bool vtxOk = bsTuner68.CheckHardwareVirtualization(out vtEn68, out vtDet68) && !string.IsNullOrEmpty(vtDet68);
+
+                bool noWmiLoaded = true;
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (string.Equals(asm.GetName().Name, "System.Management", StringComparison.OrdinalIgnoreCase))
+                    {
+                        noWmiLoaded = false;
+                        break;
+                    }
+                }
+
+                // 2. FpsMeterOverlay window must set ShowActivated = false (never steals game focus / drops right-click)
+                var ov68 = FpsMeterOverlay.Instance;
+                ov68.Initialize();
+                bool noFocusSteal = (ov68.OverlayWindow != null && !ov68.OverlayWindow.ShowActivated);
+
+                // 3. HID / mouse / BlueStacks helpers protected in MemoryPurgeService
+                var isProtMethod = typeof(MemoryPurgeService).GetMethod("IsProtectedProcessName",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+                bool hidProtected = isProtMethod != null
+                    && (bool)isProtMethod.Invoke(null, new object[] { "hd-adb" })
+                    && (bool)isProtMethod.Invoke(null, new object[] { "elan" })
+                    && (bool)isProtMethod.Invoke(null, new object[] { "lghub" })
+                    && (bool)isProtMethod.Invoke(null, new object[] { "razer" });
+
+                // 4. PowerPlanService USB selective suspend GUID present and safe
+                bool usbGuardOk = PowerPlanService.UsbSelectiveSuspendGuid != Guid.Empty;
+
+                if (topoOk && vtxOk && noWmiLoaded && noFocusSteal && hidProtected && usbGuardOk)
+                {
+                    Console.WriteLine("PASS (Native {0}C/{1}T & VT-x without System.Management, ShowActivated=False, HID helpers protected, USB guard active)", phys68, logi68);
+                    passed++;
+                }
+                else
+                {
+                    Console.WriteLine("FAIL (Topo:{0}, Vtx:{1}, NoWmi:{2}, NoFocus:{3}, HidProt:{4}, UsbGuard:{5})",
+                        topoOk, vtxOk, noWmiLoaded, noFocusSteal, hidProtected, usbGuardOk);
+                    failed++;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("FAIL: " + ex.Message);
+                failed++;
+            }
         }
         finally
         {
