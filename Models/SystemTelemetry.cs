@@ -1,10 +1,15 @@
 ﻿using System;
-using System.Management;
+using System.Runtime.InteropServices;
 
 namespace ZenithOptimizer.Models
 {
     public class SystemTelemetry
     {
+        private const int RelationProcessorCore = 0;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetLogicalProcessorInformationEx(int relationshipType, IntPtr buffer, ref uint returnedLength);
+
         private static int _cachedPhysicalCores = 0;
         private static int _cachedLogicalCores = 0;
         private static readonly object _coreLock = new object();
@@ -45,35 +50,36 @@ namespace ZenithOptimizer.Models
                 }
 
                 int phys = 0;
-                int logi = 0;
+                int logi = Environment.ProcessorCount;
 
                 try
                 {
-                    using (var searcher = new ManagementObjectSearcher("SELECT NumberOfCores, NumberOfLogicalProcessors FROM Win32_Processor"))
-                    using (var results = searcher.Get())
+                    uint len = 0;
+                    GetLogicalProcessorInformationEx(RelationProcessorCore, IntPtr.Zero, ref len);
+                    if (len > 0 && len < 1048576)
                     {
-                        foreach (ManagementObject obj in results)
+                        IntPtr buf = Marshal.AllocHGlobal((int)len);
+                        try
                         {
-                            using (obj)
+                            if (GetLogicalProcessorInformationEx(RelationProcessorCore, buf, ref len))
                             {
-                                object nc = obj["NumberOfCores"];
-                                object nlp = obj["NumberOfLogicalProcessors"];
-                                if (nc != null) phys += Convert.ToInt32(nc);
-                                if (nlp != null) logi += Convert.ToInt32(nlp);
+                                int offset = 0;
+                                while (offset + 8 <= (int)len)
+                                {
+                                    int rel = Marshal.ReadInt32(buf, offset);
+                                    int size = Marshal.ReadInt32(buf, offset + 4);
+                                    if (size <= 0) break;
+                                    if (rel == RelationProcessorCore) phys++;
+                                    offset += size;
+                                }
                             }
                         }
+                        finally { Marshal.FreeHGlobal(buf); }
                     }
                 }
                 catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
 
-                if (phys <= 0)
-                {
-                    phys = Environment.ProcessorCount > 1 ? Environment.ProcessorCount / 2 : 1;
-                }
-                if (logi <= 0)
-                {
-                    logi = Environment.ProcessorCount;
-                }
+                if (phys <= 0) phys = logi > 1 ? logi / 2 : 1;
 
                 _cachedPhysicalCores = phys;
                 _cachedLogicalCores = logi;

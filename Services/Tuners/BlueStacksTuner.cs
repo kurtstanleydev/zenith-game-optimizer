@@ -2,13 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Management;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace ZenithOptimizer.Services.Tuners
 {
     public class BlueStacksTuner : IGameTuner
     {
+        private const uint PF_VIRT_FIRMWARE_ENABLED = 21;
+        [DllImport("kernel32.dll")]
+        private static extern bool IsProcessorFeaturePresent(uint processorFeature);
+
         private readonly BlueStacksOptimizer _optimizer;
         private static readonly object _virtCacheLock = new object();
         private static bool _virtChecked;
@@ -124,41 +128,33 @@ namespace ZenithOptimizer.Services.Tuners
             details = "Checking CPU virtualization...";
             try
             {
+                bool hypervisorActive = false;
                 try
                 {
-                    using (var csSearcher = new ManagementObjectSearcher("SELECT HypervisorPresent FROM Win32_ComputerSystem"))
-                    using (var csResults = csSearcher.Get())
+                    using (RegistryKey dg = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\DeviceGuard"))
                     {
-                        foreach (ManagementObject obj in csResults)
+                        object vbs = dg != null ? dg.GetValue("EnableVirtualizationBasedSecurity") : null;
+                        if (vbs is int && (int)vbs == 1) hypervisorActive = true;
+                    }
+                    if (!hypervisorActive)
+                    {
+                        using (RegistryKey hv = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization"))
                         {
-                            using (obj)
-                            {
-                                object hp = obj["HypervisorPresent"];
-                                if (hp is bool && (bool)hp)
-                                {
-                                    isEnabled = true;
-                                    details = "Hardware Virtualization (VT-x) is ENABLED & ACTIVE. Windows Hypervisor acceleration is running.";
-                                    lock (_virtCacheLock) { _cachedVirtEnabled = isEnabled; _cachedVirtDetails = details; _virtChecked = true; }
-                                    return true;
-                                }
-                            }
+                            if (hv != null) hypervisorActive = true;
                         }
                     }
                 }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                catch (Exception exDiag) { Debug.WriteLine("[BlueStacksTuner] Hypervisor check: " + exDiag.Message); }
 
-                using (var searcher = new ManagementObjectSearcher("SELECT VirtualizationFirmwareEnabled FROM Win32_Processor"))
-                using (var results = searcher.Get())
+                if (hypervisorActive)
                 {
-                    foreach (ManagementObject obj in results)
-                    {
-                        using (obj)
-                        {
-                            object val = obj["VirtualizationFirmwareEnabled"];
-                            if (val is bool && (bool)val) { isEnabled = true; break; }
-                        }
-                    }
+                    isEnabled = true;
+                    details = "Hardware Virtualization (VT-x) is ENABLED & ACTIVE. Windows Hypervisor acceleration is running.";
+                    lock (_virtCacheLock) { _cachedVirtEnabled = isEnabled; _cachedVirtDetails = details; _virtChecked = true; }
+                    return true;
                 }
+
+                isEnabled = IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED);
                 details = isEnabled
                     ? "Hardware Virtualization (VT-x/AMD-V) is ENABLED in BIOS. Hypervisor hardware acceleration is active."
                     : "Hardware Virtualization (VT-x) is DISABLED in your PC BIOS. Enabling VT-x in BIOS will dramatically speed up Mobile Legends.";
