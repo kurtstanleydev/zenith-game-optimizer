@@ -226,6 +226,22 @@ namespace ZenithOptimizer.Models
             mc.EnableStandbyPurge = false;
             list.Add(mc);
 
+            // 13. Wuthering Waves (UE4 / Anti-Cheat Expert)
+            var wuwa = new GameProfile();
+            wuwa.Id = "wuwa";
+            wuwa.Name = "Wuthering Waves";
+            wuwa.Category = "Action RPG / Open World";
+            wuwa.ProcessNames.Add("Client-Win64-Shipping");
+            wuwa.ProcessNames.Add("Wuthering Waves");
+            wuwa.ProcessNames.Add("KRLauncher");
+            wuwa.Description = "Anti-Cheat Expert (ACE) safe OS scheduling. 0.500ms kernel timer, High Performance GPU routing, and UE4 shader stutter mitigation without memory tampering.";
+            wuwa.OptimizationBadge = "UE4 / ACE-Safe / 0.5ms";
+            wuwa.TargetPacing = "Smooth 60 / 120 FPS";
+            wuwa.EnablePCoreAffinity = false; // ACE-safe: never restrict UE4 worker threads
+            wuwa.EnableHighPriority = false;  // ACE-safe: avoids starving DWM or denied OpenProcess handles
+            wuwa.EnableStandbyPurge = false;  // Never evict UE4 open-world streaming assets
+            list.Add(wuwa);
+
             return list;
         }
     }

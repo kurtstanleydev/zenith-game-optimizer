@@ -291,6 +291,7 @@ namespace ZenithOptimizer.Services
 
             if (id.Equals("fortnite", StringComparison.OrdinalIgnoreCase)) return StandaloneGameDetector.DetectFortnite(out detectedPath);
             if (id.Equals("genshin", StringComparison.OrdinalIgnoreCase)) return StandaloneGameDetector.DetectGenshin(out detectedPath);
+            if (id.Equals("wuwa", StringComparison.OrdinalIgnoreCase)) return StandaloneGameDetector.DetectWutheringWaves(out detectedPath);
             if (id.Equals("minecraft", StringComparison.OrdinalIgnoreCase)) return StandaloneGameDetector.DetectMinecraft(out detectedPath);
             if (profile.IsCustom) return StandaloneGameDetector.DetectCustomGame(profile, out detectedPath);
 

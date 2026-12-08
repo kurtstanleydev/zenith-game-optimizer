@@ -338,6 +338,77 @@ namespace ZenithOptimizer.Services.Launcher
             return !string.IsNullOrEmpty(detectedPath);
         }
 
+        private static string FindWuWaInDir(string dir, bool clientOnly)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+            string[] rels = clientOnly
+                ? new string[] { @"Wuthering Waves Game\Client\Binaries\Win64\Client-Win64-Shipping.exe", @"Client\Binaries\Win64\Client-Win64-Shipping.exe", "Client-Win64-Shipping.exe" }
+                : new string[] { "Wuthering Waves.exe", "launcher.exe", @"Wuthering Waves Game\Wuthering Waves.exe", @"Wuthering Waves Game\Client\Binaries\Win64\Client-Win64-Shipping.exe", @"Client\Binaries\Win64\Client-Win64-Shipping.exe" };
+            foreach (string r in rels)
+                if (File.Exists(Path.Combine(dir, r))) return Path.Combine(dir, r);
+            return null;
+        }
+
+        private static string ScanWuWaLocations(bool clientOnly)
+        {
+            string hit;
+            try
+            {
+                foreach (DriveInfo d in DriveInfo.GetDrives())
+                {
+                    if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
+                    string root = d.RootDirectory.FullName;
+                    foreach (string s in new string[] { "Wuthering Waves", @"Program Files\Wuthering Waves", @"Program Files (x86)\Wuthering Waves", @"Games\Wuthering Waves" })
+                        if ((hit = FindWuWaInDir(Path.Combine(root, s), clientOnly)) != null) return hit;
+                    foreach (string er in new string[] { @"Program Files\Epic Games", "Epic Games" })
+                        if (Directory.Exists(Path.Combine(root, er)))
+                            foreach (string sub in Directory.GetDirectories(Path.Combine(root, er), "Wuthering*"))
+                                if ((hit = FindWuWaInDir(sub, clientOnly)) != null) return hit;
+                }
+            }
+            catch (Exception exDiag) { Debug.WriteLine("[StandaloneDetector] WuWa drive scan: " + exDiag.Message); }
+
+            foreach (RegistryKey hive in new RegistryKey[] { Registry.LocalMachine, Registry.CurrentUser })
+                foreach (string rk in new string[] { @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall" })
+                    try
+                    {
+                        using (RegistryKey parent = hive.OpenSubKey(rk))
+                            if (parent != null)
+                                foreach (string name in parent.GetSubKeyNames())
+                                    using (RegistryKey sub = parent.OpenSubKey(name))
+                                    {
+                                        string dn = sub != null ? (name + "|" + (sub.GetValue("DisplayName") ?? "")) : "";
+                                        if (dn.IndexOf("Wuthering Waves", StringComparison.OrdinalIgnoreCase) < 0 && dn.IndexOf("KRLauncher", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                                        foreach (string vn in new string[] { "InstallLocation", "InstallPath", "DisplayIcon" })
+                                        {
+                                            string raw = Convert.ToString(sub.GetValue(vn));
+                                            if (string.IsNullOrEmpty(raw)) continue;
+                                            raw = (vn == "DisplayIcon" && raw.IndexOf(',') > 0 ? raw.Substring(0, raw.IndexOf(',')) : raw).Trim().Trim('"');
+                                            if ((hit = FindWuWaInDir(File.Exists(raw) ? Path.GetDirectoryName(raw) : raw, clientOnly)) != null) return hit;
+                                            if (!clientOnly && raw.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(raw)) return raw;
+                                        }
+                                    }
+                    }
+                    catch (Exception exDiag) { Debug.WriteLine("[StandaloneDetector] WuWa reg scan: " + exDiag.Message); }
+            return null;
+        }
+
+        public static bool DetectWutheringWaves(out string detectedPath)
+        {
+            if (!string.IsNullOrEmpty(detectedPath = ScanWuWaLocations(false))) return true;
+            if (SteamGameDetector.DetectSteamGame(3513350, out detectedPath)) return true;
+            return !string.IsNullOrEmpty(detectedPath = FindShortcut("Wuthering Waves", "KRLauncher"));
+        }
+
+        public static string FindWutheringWavesClientExe()
+        {
+            string steamPath = null;
+            string hit = ScanWuWaLocations(true);
+            if (hit != null || !SteamGameDetector.DetectSteamGame(3513350, out steamPath) || string.IsNullOrEmpty(steamPath)) return hit;
+            string dir = Directory.Exists(steamPath) ? steamPath : Path.GetDirectoryName(steamPath);
+            return string.IsNullOrEmpty(dir) ? null : (FindWuWaInDir(dir, true) ?? FindWuWaInDir(Path.Combine(dir, @"common\Wuthering Waves"), true));
+        }
+
         public static bool DetectMinecraft(out string detectedPath)
         {
             detectedPath = null;

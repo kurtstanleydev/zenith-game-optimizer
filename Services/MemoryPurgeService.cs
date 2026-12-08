@@ -164,6 +164,7 @@ namespace ZenithOptimizer.Services
             "tekkengame-win64-shipping", "tekkengame", "polaris-win64-shipping", "polaris",
             "cs2", "r5apex", "fortniteclient-win64-shipping", "dota2", "robloxplayerbeta",
             "bb-probe", "bloodborne", "play bloodborne", "acu", "ac4bfsp", "ac4bfmp", "magicchessgogo", "moontonmcgglauncher",
+            "client-win64-shipping", "wuthering waves", "krlauncher", "sguard64", "sguardsvc64",
             "easyanticheat", "beservice", "battleye", "faceit",
             "dwm", "explorer", "audiodg", "csrss", "lsass", "smss", "wininit", "services", "system", "svchost",
             "memory compression", "registry", "msmpeng", "igfx", "igcctray", "intelcphdcpsvc", "nvdisplay", "nvcontainer", "amdrsserv", "radeonsoftware",
