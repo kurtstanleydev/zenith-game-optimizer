@@ -393,5 +393,15 @@ namespace ZenithOptimizer.Services
         public bool EnforceRawMouseInputPacing(out string m) { return ProcessTunerHelper.EnforceRawMouseInputPacing(out m); }
         public bool RestoreMouseInputPacing(out string m) { return ProcessTunerHelper.RestoreMouseInputPacing(out m); }
         public bool VerifyHighPollingMouseBuffer(out string m) { return ProcessTunerHelper.EnforceRawMouseInputPacing(out m); }
+        public bool ApplyWuWaZeroDrawbackSuite(out string message) { return WutheringWaves.ApplyWuWaZeroDrawbackSuite(out message); }
+        public bool RestoreWuWaZeroDrawbackSuite(out string message) { return WutheringWaves.RestoreWuWaZeroDrawbackSuite(out message); }
+        public bool IsWuWaZeroDrawbackSuiteActive() { return WutheringWaves.IsWuWaZeroDrawbackSuiteActive(); }
+        public bool ApplyWuWaEngineIniTuning(out string message) { return WutheringWaves.ApplyWuWaEngineIniTuning(out message); }
+        public bool RestoreWuWaEngineIniTuning(out string message) { return WutheringWaves.RestoreWuWaEngineIniTuning(out message); }
+        public bool IsWuWaEngineIniTuned() { return WutheringWaves.IsWuWaEngineIniTuned(); }
+        public bool EnforceDiscreteGpuForWuWa(out string message) { return WutheringWaves.EnforceDiscreteGpuForWuWa(out message); }
+        public bool DisableWuWaFullscreenOptimizations(out string message) { return WutheringWaves.DisableWuWaFullscreenOptimizations(out message); }
+        public bool IsWuWaGpuPreferenceActive() { return WutheringWaves.IsWuWaGpuPreferenceActive(); }
+        public bool IsWuWaFullscreenOptDisabled() { return WutheringWaves.IsWuWaFullscreenOptDisabled(); }
     }
 }

@@ -38,14 +38,14 @@ namespace ZenithOptimizer.Services
             }
         }
 
-        private void EngageActiveSubsystems(int activePid)
+        private void EngageActiveSubsystems(int activePid, bool runAutoPurge = true)
         {
             string mmcssMsg;
             if (_settings.EnableHighPrecisionTimer) _timerEngine.EnableHighResolution();
             if (_settings.EnablePowerPlanSwitching) _powerService.SetHighPerformanceScheme();
             if (_settings.EnableAudioStabilization) _systemTweaks.StabilizeAudioEngine();
             if (_settings.EnableGpuPriority) _systemTweaks.SetMmcssGamingPriority(true, out mmcssMsg);
-            if (_settings.EnableAutoStandbyPurge)
+            if (runAutoPurge && _settings.EnableAutoStandbyPurge)
             {
                 uint excludePid = activePid > 0 ? (uint)activePid : 0u;
                 System.Threading.Tasks.Task.Run(() => _memoryService.PurgeSafeBackgroundMemory(excludePid));
@@ -55,7 +55,6 @@ namespace ZenithOptimizer.Services
         private void HandleGameStarted(GameProfile profile, Process process)
         {
             if (profile == null || process == null) return;
-
             int pid = 0;
             try { pid = process.Id; }
             catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Optimization] PID: " + ex.Message); }
@@ -65,7 +64,6 @@ namespace ZenithOptimizer.Services
             {
                 if (_activeProfile != null && _activeProfile != profile) _activeProfile.IsActive = false;
                 if (_activeProcess != null && !ReferenceEquals(_activeProcess, process)) ReleaseActiveProcessLocked();
-
                 _activeProfile = profile;
                 _activeProcess = process;
                 _activeProcessId = pid;
@@ -78,10 +76,7 @@ namespace ZenithOptimizer.Services
 
             EngageActiveSubsystems(pid);
             LogPerformanceConflictsOnce(profile);
-            _priorityEngine.OptimizeGameProcess(
-                process,
-                _settings.EnablePCoreAffinity && profile.EnablePCoreAffinity,
-                _settings.EnableHighPriority && profile.EnableHighPriority);
+            _priorityEngine.OptimizeGameProcess(process, _settings.EnablePCoreAffinity && profile.EnablePCoreAffinity, _settings.EnableHighPriority && profile.EnableHighPriority);
             if (_settings.EnableBackgroundThrottling) _priorityEngine.ThrottleBackgroundApps(true);
 
             string procName = "";
@@ -111,7 +106,17 @@ namespace ZenithOptimizer.Services
                 }
                 catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
             }
-
+            else if (profile.Id == "wuwa")
+            {
+                try
+                {
+                    string wuwaMsg;
+                    _gameTuner.WutheringWaves.EnforceDiscreteGpuForWuWa(out wuwaMsg);
+                    _gameTuner.WutheringWaves.DisableWuWaFullscreenOptimizations(out wuwaMsg);
+                    EmitLog("Wuthering Waves ACE-safe GPU & Fullscreen Optimizations applied.");
+                }
+                catch (Exception exDiag) { Debug.WriteLine("[ProcessMonitor.Optimization] WuWa: " + exDiag.Message); }
+            }
             EmitLog(string.Format("Optimization engaged: {0} (PID {1}). 0.5ms Timer active.", profile.Name, pid));
             var startedHandler = GameStarted;
             if (startedHandler != null) startedHandler(profile);
@@ -159,9 +164,7 @@ namespace ZenithOptimizer.Services
             string dnsMsg;
             _gameTuner.FlushDnsForOnlineMatch(out dnsMsg);
 
-            if (!string.IsNullOrEmpty(profile.DetectedExecutablePath) &&
-                profile.DetectedExecutablePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-                File.Exists(profile.DetectedExecutablePath))
+            if (!string.IsNullOrEmpty(profile.DetectedExecutablePath) && profile.DetectedExecutablePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(profile.DetectedExecutablePath))
             {
                 string gpuMsg;
                 _gameTuner.ForceDedicatedGpuForGame(profile.DetectedExecutablePath, out gpuMsg);
@@ -230,11 +233,7 @@ namespace ZenithOptimizer.Services
 
         public bool EngageManualBoost(out long freedBytes, out string statusMessage)
         {
-            string mmcssMsg;
-            if (_settings.EnableHighPrecisionTimer) _timerEngine.EnableHighResolution();
-            if (_settings.EnablePowerPlanSwitching) _powerService.SetHighPerformanceScheme();
-            if (_settings.EnableAudioStabilization) _systemTweaks.StabilizeAudioEngine();
-            if (_settings.EnableGpuPriority) _systemTweaks.SetMmcssGamingPriority(true, out mmcssMsg);
+            EngageActiveSubsystems(0, false);
             freedBytes = _memoryService.PurgeSafeBackgroundMemory();
 
             lock (_stateLock)

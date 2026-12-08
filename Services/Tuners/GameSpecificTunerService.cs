@@ -54,6 +54,7 @@ namespace ZenithOptimizer.Services
         public ValorantTuner Valorant { get { return _valorant; } }
         public TekkenTuner Tekken { get { return _tekken; } }
         public OtherGamesTuner OtherGames { get { return _otherGames; } }
+        public WutheringWavesTuner WutheringWaves { get; private set; }
 
         public GameSpecificTunerService() : this(new BlueStacksOptimizer(), new TimerResolutionEngine(), new SystemTweaksService(), new MemoryPurgeService(), new NetworkOptimizer()) { }
 
@@ -66,6 +67,7 @@ namespace ZenithOptimizer.Services
             _valorant = new ValorantTuner();
             _tekken = new TekkenTuner();
             _otherGames = new OtherGamesTuner();
+            WutheringWaves = new WutheringWavesTuner();
         }
 
         public IGameTuner GetTuner(string gameId)
@@ -77,6 +79,7 @@ namespace ZenithOptimizer.Services
             if (id == "league" || id == "lol") return _league;
             if (id == "valorant" || id == "valo") return _valorant;
             if (id == "tekken" || id == "tekken7" || id == "tekken8") return _tekken;
+            if (id == "wuwa" || id == "wutheringwaves" || id == "wuthering_waves") return WutheringWaves;
             return _otherGames;
         }
     }
