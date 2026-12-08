@@ -3897,6 +3897,131 @@ namespace ZenithOptimizer.Tests
                 Console.WriteLine("FAIL: " + ex.Message);
                 failed++;
             }
+
+            // TEST 69: Wuthering Waves (WuWa) Profile, Detector, ACE Protection & UE4 Tuner
+            try
+            {
+                Console.Write("[TEST 69] Wuthering Waves (WuWa) Profile, Detector, ACE Protection & UE4 Tuner: ");
+
+                // 1. Built-in wuwa profile with ACE-safe defaults
+                var profiles69 = GameProfile.GetDefaultProfiles();
+                GameProfile wuwaProfile = null;
+                for (int i = 0; i < profiles69.Count; i++)
+                {
+                    if (string.Equals(profiles69[i].Id, "wuwa", StringComparison.OrdinalIgnoreCase))
+                    {
+                        wuwaProfile = profiles69[i];
+                        break;
+                    }
+                }
+                bool profileOk = wuwaProfile != null
+                    && !wuwaProfile.EnableHighPriority
+                    && !wuwaProfile.EnablePCoreAffinity
+                    && !wuwaProfile.EnableStandbyPurge
+                    && wuwaProfile.ProcessNames != null
+                    && wuwaProfile.ProcessNames.Contains("Client-Win64-Shipping");
+
+                // 2. MemoryPurgeService protects WuWa & Anti-Cheat Expert (ACE)
+                var isProtMethod69 = typeof(MemoryPurgeService).GetMethod("IsProtectedProcessName",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+                bool aceProtected = isProtMethod69 != null
+                    && (bool)isProtMethod69.Invoke(null, new object[] { "client-win64-shipping" })
+                    && (bool)isProtMethod69.Invoke(null, new object[] { "sguard64" })
+                    && (bool)isProtMethod69.Invoke(null, new object[] { "sguardsvc64" })
+                    && (bool)isProtMethod69.Invoke(null, new object[] { "krlauncher" });
+
+                // 3. WutheringWavesTuner (IGameTuner) Engine.ini roundtrip in isolated temp folder
+                var tunerSvc69 = new GameSpecificTunerService();
+                var wuwaTuner = tunerSvc69.GetTuner("wuwa") as ZenithOptimizer.Services.Tuners.WutheringWavesTuner;
+                bool tunerIfaceOk = wuwaTuner != null
+                    && string.Equals(wuwaTuner.GameId, "wuwa", StringComparison.OrdinalIgnoreCase)
+                    && tunerSvc69.WutheringWaves != null;
+
+                bool iniRoundtripOk = false;
+                string tempDir69 = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ZenithWuWaTest_" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    System.IO.Directory.CreateDirectory(tempDir69);
+                    string iniPath69 = System.IO.Path.Combine(tempDir69, "Engine.ini");
+                    string bakPath69 = iniPath69 + ".zenith.bak";
+                    string originalIni =
+                        "[Core.System]\r\n" +
+                        "Paths=../../../Engine/Content\r\n" +
+                        "UserCustomCoreKey=KeepMe\r\n" +
+                        "\r\n" +
+                        "[SystemSettings]\r\n" +
+                        "r.MaxAnisotropy=16\r\n" +
+                        "r.SceneColorFringeQuality=0\r\n";
+                    System.IO.File.WriteAllText(iniPath69, originalIni);
+
+                    string applyMsg69, restoreMsg69;
+                    bool applied69 = wuwaTuner != null && wuwaTuner.ApplyEngineIniTuningToDir(tempDir69, out applyMsg69);
+                    bool tunedAfterApply = wuwaTuner != null && wuwaTuner.IsEngineIniTunedInDir(tempDir69);
+                    bool bakCreated = System.IO.File.Exists(bakPath69);
+                    string tunedText = System.IO.File.ReadAllText(iniPath69);
+                    bool preservedDuringTune = tunedText.IndexOf("[Core.System]", StringComparison.Ordinal) >= 0
+                        && tunedText.IndexOf("UserCustomCoreKey=KeepMe", StringComparison.Ordinal) >= 0
+                        && tunedText.IndexOf("r.MaxAnisotropy=16", StringComparison.Ordinal) >= 0
+                        && tunedText.IndexOf("r.CreateShadersOnLoad=1", StringComparison.Ordinal) >= 0
+                        && tunedText.IndexOf("s.EventDrivenLoaderEnabled=1", StringComparison.Ordinal) >= 0;
+
+                    bool restored69 = wuwaTuner != null && wuwaTuner.RestoreEngineIniTuningInDir(tempDir69, out restoreMsg69);
+                    bool tunedAfterRestore = wuwaTuner != null && wuwaTuner.IsEngineIniTunedInDir(tempDir69);
+                    string restoredText = System.IO.File.ReadAllText(iniPath69);
+                    bool restoredClean = restoredText.IndexOf("ZENITH_WUWA_START", StringComparison.Ordinal) < 0
+                        && restoredText.IndexOf("ZENITH_WUWA_END", StringComparison.Ordinal) < 0
+                        && restoredText.IndexOf("r.CreateShadersOnLoad=1", StringComparison.Ordinal) < 0
+                        && restoredText.IndexOf("[Core.System]", StringComparison.Ordinal) >= 0
+                        && restoredText.IndexOf("Paths=../../../Engine/Content", StringComparison.Ordinal) >= 0
+                        && restoredText.IndexOf("UserCustomCoreKey=KeepMe", StringComparison.Ordinal) >= 0
+                        && restoredText.IndexOf("[SystemSettings]", StringComparison.Ordinal) >= 0
+                        && restoredText.IndexOf("r.MaxAnisotropy=16", StringComparison.Ordinal) >= 0
+                        && restoredText.IndexOf("r.SceneColorFringeQuality=0", StringComparison.Ordinal) >= 0;
+
+                    iniRoundtripOk = applied69 && tunedAfterApply && bakCreated && preservedDuringTune && restored69 && !tunedAfterRestore && restoredClean;
+                }
+                finally
+                {
+                    if (System.IO.Directory.Exists(tempDir69))
+                    {
+                        try { System.IO.Directory.Delete(tempDir69, true); } catch { }
+                    }
+                }
+
+                // 4. StandaloneGameDetector.DetectWutheringWaves & GameLauncherService.IsGameInstalled execute cleanly
+                string wuwaDetPath1, wuwaDetPath2;
+                bool det1 = ZenithOptimizer.Services.Launcher.StandaloneGameDetector.DetectWutheringWaves(out wuwaDetPath1);
+                bool det2 = wuwaProfile != null && GameLauncherService.IsGameInstalled(wuwaProfile, out wuwaDetPath2);
+                bool detectorOk = (det1 == det2);
+
+                // 5. Version in AssemblyInfo.cs and built binary is 3.4.0
+                string repoRoot69 = @"c:\SIDEPROJECTS\zenith-game-optimizer";
+                string asmInfoPath69 = System.IO.Path.Combine(repoRoot69, @"Properties\AssemblyInfo.cs");
+                string asmInfoText69 = System.IO.File.Exists(asmInfoPath69) ? System.IO.File.ReadAllText(asmInfoPath69) : string.Empty;
+                bool asmVerOk = asmInfoText69.IndexOf("AssemblyVersion(\"3.4.0.0\")", StringComparison.Ordinal) >= 0
+                    && asmInfoText69.IndexOf("AssemblyFileVersion(\"3.4.0.0\")", StringComparison.Ordinal) >= 0
+                    && asmInfoText69.IndexOf("AssemblyInformationalVersion(\"3.4.0\")", StringComparison.Ordinal) >= 0;
+                string builtExe69 = System.IO.Path.Combine(repoRoot69, @"bin\Release\ZenithOptimizer.exe");
+                bool binVerOk = !System.IO.File.Exists(builtExe69)
+                    || string.Equals(FileVersionInfo.GetVersionInfo(builtExe69).FileVersion, "3.4.0.0", StringComparison.Ordinal);
+
+                if (profileOk && aceProtected && tunerIfaceOk && iniRoundtripOk && detectorOk && asmVerOk && binVerOk)
+                {
+                    Console.WriteLine("PASS (ACE-safe profile, sguard64/client protected, Engine.ini roundtrip+backup clean, detector OK, v3.4.0)");
+                    passed++;
+                }
+                else
+                {
+                    Console.WriteLine("FAIL (Profile:{0}, AceProt:{1}, TunerIface:{2}, IniRoundtrip:{3}, Detector:{4}, AsmVer:{5}, BinVer:{6})",
+                        profileOk, aceProtected, tunerIfaceOk, iniRoundtripOk, detectorOk, asmVerOk, binVerOk);
+                    failed++;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("FAIL: " + ex.Message);
+                failed++;
+            }
         }
         finally
         {
