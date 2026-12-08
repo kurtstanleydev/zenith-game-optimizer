@@ -153,6 +153,7 @@
     <Compile Include="Services\Tuners\TekkenTuner.cs" />
     <Compile Include="Services\Tuners\OtherGamesTuner.cs" />
     <Compile Include="Services\Tuners\OtherGamesTuner.Cs2.cs" />
+    <Compile Include="Services\Tuners\WutheringWavesTuner.cs" />
     <Compile Include="Services\Tuners\GameSpecificTunerService.cs" />
     <Compile Include="Services\Tuners\GameSpecificTunerService.Games.cs" />
     <Compile Include="Services\ProcessMonitorService.cs" />

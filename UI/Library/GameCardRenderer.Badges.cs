@@ -224,6 +224,11 @@ namespace ZenithOptimizer.UI.Library
                 monogram = "MC";
                 accentColor = Color.FromRgb(34, 197, 94); // Green
             }
+            else if (lower.Contains("wuthering") || lower.Contains("wuwa"))
+            {
+                monogram = "WW";
+                accentColor = Color.FromRgb(20, 184, 166); // Teal
+            }
             else
             {
                 monogram = "GAME";

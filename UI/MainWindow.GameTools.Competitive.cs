@@ -293,6 +293,58 @@ namespace ZenithOptimizer
                     Log(msg);
                 }, true, "Elevates javaw.exe thread priority in Windows scheduler"));
             }
+            else if (profile.Id == "wuwa")
+            {
+                toolsGrid.Children.Add(CreateToolButton("Zero-Drawback WuWa UE4 & GPU Suite", () =>
+                {
+                    string msg;
+                    _monitorService.GameTuner.ApplyWuWaZeroDrawbackSuite(out msg);
+                    statusLabel.Text = msg;
+                    Log(msg);
+                }, true, "Applies ACE-safe UE4 anti-stutter Engine.ini, High-Performance DX12 GPU routing, and Fullscreen Optimizations bypass",
+                () => _monitorService.GameTuner.IsWuWaZeroDrawbackSuiteActive(),
+                () =>
+                {
+                    string msg;
+                    _monitorService.GameTuner.RestoreWuWaZeroDrawbackSuite(out msg);
+                    statusLabel.Text = msg;
+                    Log(msg);
+                }));
+
+                toolsGrid.Children.Add(CreateToolButton("UE4 Anti-Stutter Shader & Streaming (Engine.ini)", () =>
+                {
+                    string msg;
+                    _monitorService.GameTuner.ApplyWuWaEngineIniTuning(out msg);
+                    statusLabel.Text = msg;
+                    Log(msg);
+                }, true, "Applies reversible UE4 shader pipeline and async streaming CVars to Engine.ini without modifying GameUserSettings.ini",
+                () => _monitorService.GameTuner.IsWuWaEngineIniTuned(),
+                () =>
+                {
+                    string msg;
+                    _monitorService.GameTuner.RestoreWuWaEngineIniTuning(out msg);
+                    statusLabel.Text = msg;
+                    Log(msg);
+                }));
+
+                toolsGrid.Children.Add(CreateToolButton("Force High-Performance GPU (DX12)", () =>
+                {
+                    string msg;
+                    _monitorService.GameTuner.EnforceDiscreteGpuForWuWa(out msg);
+                    statusLabel.Text = msg;
+                    Log(msg);
+                }, true, "Enforces High Performance discrete GPU routing for Client-Win64-Shipping.exe in Windows Graphics Preferences",
+                () => _monitorService.GameTuner.IsWuWaGpuPreferenceActive()));
+
+                toolsGrid.Children.Add(CreateToolButton("Disable Fullscreen Optimizations", () =>
+                {
+                    string msg;
+                    _monitorService.GameTuner.DisableWuWaFullscreenOptimizations(out msg);
+                    statusLabel.Text = msg;
+                    Log(msg);
+                }, true, "Disables Windows Fullscreen Optimizations and enables High-DPI awareness for Client-Win64-Shipping.exe",
+                () => _monitorService.GameTuner.IsWuWaFullscreenOptDisabled()));
+            }
             else
             {
                 // Custom User Profile
