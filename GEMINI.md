@@ -123,4 +123,6 @@
 3. **Binary Synchronization & Active Process Recovery:**
    - Both `bin\Release\ZenithOptimizer.exe` and root `ZenithOptimizer.exe` must match identically.
    - Zero temporary `.old`, `.bak`, `.tmp`, or `ZenithTests.exe` files allowed in the repository.
-   - If MSBuild encounters file lock conflicts (`MSB3021/MSB3026`) due to an active elevated process, rename the locked executable (`*.running`) to immediately free the output target without corrupting running processes.
+   - If MSBuild encounters file lock conflicts (`MSB3021/MSB3026`) due to an active elevated process, rename/move the locked executable (`*.running` in `%TEMP%`) to immediately free the output target without corrupting running processes.
+4. **Always Update the Running App:**
+   - After every verified Release x64 build and binary sync, always update the installed/running Zenith application (replace/relaunch from the newly synced `ZenithOptimizer.exe`) so the active instance on the machine is never left running a stale build.
