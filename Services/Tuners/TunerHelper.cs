@@ -18,31 +18,27 @@ namespace ZenithOptimizer.Services.Tuners
         private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
         private const int RelationProcessorCore = 0;
 
-        private static readonly object _topologyLock = new object();
+        private static readonly object _topologyLock = new object(), _exeCacheLock = new object();
         private static bool _topologyInitialized;
-        private static long _cachedGameMask;
-        private static long _cachedEmulatorMask;
-        private static long _cachedAudioCoreMask;
-
-        private static readonly object _exeCacheLock = new object();
+        private static long _cachedGameMask, _cachedEmulatorMask, _cachedAudioCoreMask;
         private static readonly Dictionary<string, string> _exePathCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private static readonly Regex NextSectionRegex = new Regex(@"(?m)^\[[^\]]+\]", RegexOptions.Compiled);
         private static readonly ConcurrentDictionary<string, Regex> _regexCache = new ConcurrentDictionary<string, Regex>(StringComparer.Ordinal);
-
-        private static Regex GetCachedRegex(string pattern, RegexOptions options)
-        {
-            string ck = ((int)options).ToString(CultureInfo.InvariantCulture) + ":" + pattern;
-            Regex rx;
-            if (_regexCache.TryGetValue(ck, out rx)) return rx;
-            if (_regexCache.Count >= 256) _regexCache.Clear();
-            return (_regexCache[ck] = new Regex(pattern, options));
-        }
 
         [DllImport("dnsapi.dll", EntryPoint = "DnsFlushResolverCache")] private static extern int DnsFlushResolverCache();
         [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr hObject);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetLogicalProcessorInformationEx(int relationshipType, IntPtr buffer, ref int returnedLength);
+
+        private static Regex GetCachedRegex(string pattern, RegexOptions opts)
+        {
+            string ck = ((int)opts).ToString(CultureInfo.InvariantCulture) + ":" + pattern;
+            Regex rx;
+            if (_regexCache.TryGetValue(ck, out rx)) return rx;
+            if (_regexCache.Count >= 256) _regexCache.Clear();
+            return (_regexCache[ck] = new Regex(pattern, opts));
+        }
 
         public static bool IsProcessRunning(string processBaseName)
         {
@@ -51,10 +47,10 @@ namespace ZenithOptimizer.Services.Tuners
             {
                 Process[] procs = Process.GetProcessesByName(processBaseName);
                 bool running = procs != null && procs.Length > 0;
-                if (procs != null) foreach (Process p in procs) { try { p.Dispose(); } catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); } }
+                if (procs != null) foreach (var p in procs) try { p.Dispose(); } catch (Exception ex) { Debug.WriteLine(ex.Message); }
                 return running;
             }
-            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); return false; }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); return false; }
         }
 
         public static void WriteFileAtomic(string path, string content)
@@ -62,30 +58,21 @@ namespace ZenithOptimizer.Services.Tuners
             if (string.IsNullOrEmpty(path)) throw new ArgumentNullException("path");
             string dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
-            string tempPath = path + ".tmp";
+            string tmp = path + ".tmp";
             try
             {
-                File.WriteAllText(tempPath, content);
-                if (!File.Exists(path)) { File.Move(tempPath, path); return; }
-                try { File.Replace(tempPath, path, null); }
-                catch (Exception exRep)
-                {
-                    Debug.WriteLine("[TunerHelper] File.Replace fallback: " + exRep.Message);
-                    File.Copy(tempPath, path, true);
-                    File.Delete(tempPath);
-                }
+                File.WriteAllText(tmp, content);
+                if (!File.Exists(path)) { File.Move(tmp, path); return; }
+                try { File.Replace(tmp, path, null); }
+                catch (Exception ex) { Debug.WriteLine(ex.Message); File.Copy(tmp, path, true); File.Delete(tmp); }
             }
-            finally
-            {
-                if (File.Exists(tempPath) && File.Exists(path))
-                    try { File.Delete(tempPath); } catch (Exception exDel) { Debug.WriteLine(exDel.Message); }
-            }
+            finally { if (File.Exists(tmp) && File.Exists(path)) try { File.Delete(tmp); } catch (Exception ex) { Debug.WriteLine(ex.Message); } }
         }
 
         public static void BackupConfig(string path)
         {
-            try { if (string.IsNullOrEmpty(path) || !File.Exists(path)) return; string bak = path + ".zenith.bak"; if (!File.Exists(bak)) File.Copy(path, bak); }
-            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+            try { if (!string.IsNullOrEmpty(path) && File.Exists(path) && !File.Exists(path + ".zenith.bak")) File.Copy(path, path + ".zenith.bak"); }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); }
         }
 
         public static bool RestoreBackup(string path, string successMsg, out string message)
@@ -104,109 +91,61 @@ namespace ZenithOptimizer.Services.Tuners
         public static string ReplaceOrInsert(string content, string section, string key, string value)
         {
             if (content == null) content = string.Empty;
-            Match secMatch = content.IndexOf(section, StringComparison.OrdinalIgnoreCase) >= 0
-                ? GetCachedRegex(@"(?m)^\[\s*" + Regex.Escape(section) + @"\s*\]", RegexOptions.IgnoreCase).Match(content) : Match.Empty;
-            if (!secMatch.Success)
+            Match sec = content.IndexOf(section, StringComparison.OrdinalIgnoreCase) >= 0 ? GetCachedRegex(@"(?m)^\[\s*" + Regex.Escape(section) + @"\s*\]", RegexOptions.IgnoreCase).Match(content) : Match.Empty;
+            if (!sec.Success)
             {
-                string prefix = string.IsNullOrEmpty(content) || content.EndsWith("\r\n") || content.EndsWith("\n") ? "" : "\r\n";
-                return content + prefix + "[" + section + "]\r\n" + key + "=" + value + "\r\n";
+                string pfx = string.IsNullOrEmpty(content) || content.EndsWith("\n") ? "" : "\r\n";
+                return content + pfx + "[" + section + "]\r\n" + key + "=" + value + "\r\n";
             }
-            int bodyStart = secMatch.Index + secMatch.Length;
-            Match nextSec = NextSectionRegex.Match(content, bodyStart);
-            int bodyLen = nextSec.Success ? (nextSec.Index - bodyStart) : (content.Length - bodyStart);
+            int bodyStart = sec.Index + sec.Length;
+            Match next = NextSectionRegex.Match(content, bodyStart);
+            int bodyLen = next.Success ? (next.Index - bodyStart) : (content.Length - bodyStart);
             string body = content.Substring(bodyStart, bodyLen);
             if (body.IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 Regex keyRx = GetCachedRegex(@"(?m)^([ \t]*" + Regex.Escape(key) + @"[ \t]*=[ \t]*)(?:""[^""\r\n]*""|'[^'\r\n]*'|[+-]?\d+(?:\.\d+)?|true|false|[^\r\n]*)", RegexOptions.IgnoreCase);
                 bool matched = false;
-                string updated = keyRx.Replace(body, delegate(Match m) { matched = true; return m.Groups[1].Value + value; });
-                if (matched) return content.Substring(0, bodyStart) + updated + content.Substring(bodyStart + bodyLen);
+                string upd = keyRx.Replace(body, m => { matched = true; return m.Groups[1].Value + value; });
+                if (matched) return content.Substring(0, bodyStart) + upd + content.Substring(bodyStart + bodyLen);
             }
             return content.Substring(0, bodyStart) + "\r\n" + key + "=" + value + content.Substring(bodyStart);
         }
 
-        private static bool TransformConfigFile(string path, Func<string, string> transform, string successMsg, out string message)
-        {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) { message = "Config file not found."; return false; }
-            try
-            {
-                string orig = File.ReadAllText(path);
-                string updated = transform(orig);
-                if (!string.Equals(orig, updated, StringComparison.Ordinal)) { BackupConfig(path); WriteFileAtomic(path, updated); }
-                message = successMsg;
-                return true;
-            }
-            catch (Exception ex) { message = "Failed to update config: " + ex.Message; return false; }
-        }
-
-        public static bool UpdateIniSetting(string iniPath, string section, string key, string value, string successMsg, out string message) { return TransformConfigFile(iniPath, delegate(string t) { return ReplaceOrInsert(t, section, key, value); }, successMsg, out message); }
-        public static bool UpdateRegexInFile(string filePath, string pattern, string replacement, string successMsg, out string message) { return TransformConfigFile(filePath, delegate(string t) { return GetCachedRegex(pattern, RegexOptions.None).Replace(t, replacement); }, successMsg, out message); }
-
-        public static long CleanFolderFiles(string folder)
-        {
-            long freed = 0;
-            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return 0;
-            try
-            {
-                foreach (string f in Directory.GetFiles(folder, "*.*", SearchOption.AllDirectories))
-                {
-                    try
-                    {
-                        FileInfo fi = new FileInfo(f);
-                        long len = fi.Length;
-                        fi.Delete();
-                        freed += len;
-                    }
-                    catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
-                }
-            }
-            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
-            return freed;
-        }
-
         public static bool FlushSystemDns(out string message)
         {
-            try { DnsFlushResolverCache(); message = "Windows DNS Resolver Cache flushed (eliminated stale server routing)."; return true; }
+            try { DnsFlushResolverCache(); message = "Windows DNS Resolver Cache flushed."; return true; }
             catch (Exception ex) { message = "DNS Flush: " + ex.Message; return false; }
         }
 
-        public static string ResolveExecutableFullPath(string executablePathOrName)
+        public static string ResolveExecutableFullPath(string exePathOrName)
         {
-            if (string.IsNullOrWhiteSpace(executablePathOrName)) return null;
-            string cleaned = executablePathOrName.Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(exePathOrName)) return null;
+            string cleaned = exePathOrName.Trim().Trim('"');
             if (Path.IsPathRooted(cleaned)) return cleaned;
-            lock (_exeCacheLock)
-            {
-                string cached;
-                if (_exePathCache.TryGetValue(cleaned, out cached) && File.Exists(cached)) return cached;
-            }
-            string baseName = Path.GetFileNameWithoutExtension(cleaned);
+            lock (_exeCacheLock) { string c; if (_exePathCache.TryGetValue(cleaned, out c) && File.Exists(c)) return c; }
+
             string resolved = null;
             try
             {
-                foreach (Process p in Process.GetProcessesByName(baseName))
+                foreach (Process p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(cleaned)))
                 {
-                    IntPtr hProc = IntPtr.Zero;
+                    IntPtr h = IntPtr.Zero;
                     try
                     {
-                        if (resolved == null)
+                        if (resolved == null && (h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, p.Id)) != IntPtr.Zero)
                         {
-                            hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, p.Id);
-                            StringBuilder sb = new StringBuilder(1024);
-                            int sz = sb.Capacity;
-                            if (hProc != IntPtr.Zero && QueryFullProcessImageName(hProc, 0, sb, ref sz) && sz > 0) resolved = sb.ToString();
+                            var sb = new StringBuilder(1024); int sz = sb.Capacity;
+                            if (QueryFullProcessImageName(h, 0, sb, ref sz) && sz > 0) resolved = sb.ToString();
                         }
                     }
-                    catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
-                    finally { if (hProc != IntPtr.Zero) CloseHandle(hProc); p.Dispose(); }
+                    catch (Exception ex) { Debug.WriteLine(ex.Message); }
+                    finally { if (h != IntPtr.Zero) CloseHandle(h); p.Dispose(); }
                 }
             }
-            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); }
+
             if (string.IsNullOrEmpty(resolved)) resolved = ResolveKnownInstallPath(Path.GetFileName(cleaned));
-            if (!string.IsNullOrEmpty(resolved) && File.Exists(resolved))
-            {
-                lock (_exeCacheLock) { _exePathCache[cleaned] = resolved; }
-            }
+            if (!string.IsNullOrEmpty(resolved) && File.Exists(resolved)) lock (_exeCacheLock) _exePathCache[cleaned] = resolved;
             return resolved;
         }
 
@@ -215,89 +154,57 @@ namespace ZenithOptimizer.Services.Tuners
             if (string.IsNullOrEmpty(fileName)) return null;
             try
             {
-                string[] dirs = new[] {
-                    BlueStacksOptimizer.ResolveInstallDirectory(),
-                    @"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64",
-                    @"D:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64"
-                };
-                foreach (string d in dirs) { string p = Path.Combine(d, fileName); if (File.Exists(p)) return p; }
+                foreach (string d in new[] { BlueStacksOptimizer.ResolveInstallDirectory(), @"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64", @"D:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64" })
+                { string p = Path.Combine(d, fileName); if (File.Exists(p)) return p; }
                 string rbxDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Roblox\Versions");
                 if (fileName.Equals("RobloxPlayerBeta.exe", StringComparison.OrdinalIgnoreCase) && Directory.Exists(rbxDir))
-                {
-                    foreach (string dir in Directory.GetDirectories(rbxDir))
-                    {
-                        string p = Path.Combine(dir, fileName);
-                        if (File.Exists(p)) return p;
-                    }
-                }
-                string[] steamRels = new[] {
-                    @"steamapps\common\Counter-Strike Global Offensive\game\bin\win64\" + fileName,
-                    @"steamapps\common\TEKKEN 8\Polaris\Binaries\Win64\" + fileName,
-                    @"steamapps\common\TEKKEN 7\TekkenGame\Binaries\Win64\" + fileName
-                };
+                    foreach (string dir in Directory.GetDirectories(rbxDir)) { string p = Path.Combine(dir, fileName); if (File.Exists(p)) return p; }
+                string[] steamRels = { @"steamapps\common\Counter-Strike Global Offensive\game\bin\win64\" + fileName, @"steamapps\common\TEKKEN 8\Polaris\Binaries\Win64\" + fileName, @"steamapps\common\TEKKEN 7\TekkenGame\Binaries\Win64\" + fileName };
                 foreach (string lib in SteamGameDetector.GetSteamLibraryPaths())
                     foreach (string rel in steamRels) { string p = Path.Combine(lib, rel); if (File.Exists(p)) return p; }
             }
-            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); }
             return null;
         }
 
-        private static bool SetExeRegistrySetting(string subKey, string executablePathOrName, string regValue, string actionLabel, string successFmt, out string message)
+        private static bool SetExeReg(string subKey, string exe, string val, string label, string okFmt, out string message)
         {
             try
             {
-                string fullPath = ResolveExecutableFullPath(executablePathOrName);
-                if (string.IsNullOrEmpty(fullPath))
-                {
-                    message = string.Format("Skipped {0} for {1}: full executable path not found.", actionLabel, executablePathOrName);
-                    return true;
-                }
-                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(subKey))
-                {
-                    if (key != null) key.SetValue(fullPath, regValue, RegistryValueKind.String);
-                }
-                message = string.Format(successFmt, Path.GetFileName(fullPath));
-                return true;
+                string full = ResolveExecutableFullPath(exe);
+                if (string.IsNullOrEmpty(full)) { message = string.Format("Skipped {0} for {1}: full executable path not found.", label, exe); return true; }
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(subKey)) if (key != null) key.SetValue(full, val, RegistryValueKind.String);
+                message = string.Format(okFmt, Path.GetFileName(full)); return true;
             }
-            catch (Exception ex) { message = "Failed to set " + actionLabel + ": " + ex.Message; return false; }
+            catch (Exception ex) { message = "Failed to set " + label + ": " + ex.Message; return false; }
         }
 
-        public static bool SetWindowsGpuPreference(string executablePathOrName, int preference, out string message)
+        public static bool SetWindowsGpuPreference(string exe, int pref, out string message)
         {
-            string mode = preference == 2 ? "High Performance (Dedicated GPU)" : "Power Saving";
-            return SetExeRegistrySetting(@"Software\Microsoft\DirectX\UserGpuPreferences", executablePathOrName,
-                "GpuPreference=" + preference + ";", "DirectX GPU preference",
-                "DirectX GPU preference set to " + mode + " for {0}.", out message);
+            return SetExeReg(@"Software\Microsoft\DirectX\UserGpuPreferences", exe, "GpuPreference=" + pref + ";", "DirectX GPU preference",
+                "DirectX GPU preference set to " + (pref == 2 ? "High Performance (Dedicated GPU)" : "Power Saving") + " for {0}.", out message);
         }
 
-        public static bool SetWindowsFullscreenOptimizationBypass(string executablePathOrName, out string message)
+        public static bool SetWindowsFullscreenOptimizationBypass(string exe, out string message)
         {
-            return SetExeRegistrySetting(@"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers", executablePathOrName,
-                "~ HIGHDPIAWARE", "DirectFlip DPI flag",
-                "DirectFlip presentation & high-DPI scaling enabled for {0} (Alt+Tab safe).", out message);
+            return SetExeReg(@"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers", exe, "~ HIGHDPIAWARE", "DirectFlip DPI flag",
+                "DirectFlip presentation & high-DPI scaling enabled for {0}.", out message);
         }
 
-        public static void DeleteRegistryValuesByExe(string subKeyPath, string exeFileName)
+        public static void DeleteRegistryValuesByExe(string subKey, string exeFileName)
         {
             try
             {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(subKeyPath, true))
-                {
-                    if (key == null) return;
-                    foreach (string v in key.GetValueNames())
-                        if (v.Equals(exeFileName, StringComparison.OrdinalIgnoreCase) || v.EndsWith("\\" + exeFileName, StringComparison.OrdinalIgnoreCase))
-                            key.DeleteValue(v, false);
-                }
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(subKey, true))
+                    if (key != null)
+                        foreach (string v in key.GetValueNames())
+                            if (v.Equals(exeFileName, StringComparison.OrdinalIgnoreCase) || v.EndsWith("\\" + exeFileName, StringComparison.OrdinalIgnoreCase))
+                                key.DeleteValue(v, false);
             }
-            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); }
         }
 
-        private static int CountMaskBits(long mask)
-        {
-            ulong u = (ulong)mask; int bits = 0;
-            while (u != 0) { u &= (u - 1); bits++; }
-            return bits;
-        }
+        private static int CountBits(long mask) { ulong u = (ulong)mask; int b = 0; while (u != 0) { u &= u - 1; b++; } return b; }
 
         private static void EnsureTopologyCached()
         {
@@ -306,9 +213,8 @@ namespace ZenithOptimizer.Services.Tuners
             {
                 if (_topologyInitialized) return;
                 int total = Math.Min(Environment.ProcessorCount, 64), len = 0;
-                long fullMask = (total >= 64) ? -1L : ((1L << total) - 1);
-                _cachedGameMask = _cachedEmulatorMask = fullMask;
-                _cachedAudioCoreMask = total >= 2 ? 2L : 1L;
+                long full = total >= 64 ? -1L : ((1L << total) - 1);
+                _cachedGameMask = _cachedEmulatorMask = full; _cachedAudioCoreMask = total >= 2 ? 2L : 1L;
                 if (IntPtr.Size != 8) { _topologyInitialized = true; return; }
                 GetLogicalProcessorInformationEx(RelationProcessorCore, IntPtr.Zero, ref len);
                 if (len <= 0) { _topologyInitialized = true; return; }
@@ -318,7 +224,7 @@ namespace ZenithOptimizer.Services.Tuners
                     if (!GetLogicalProcessorInformationEx(RelationProcessorCore, buf, ref len)) return;
                     byte[] effs = new byte[64]; long[] masks = new long[64];
                     byte maxEff = 0, minEff = 255; int count = 0;
-                    for (int off = 0; off + 42 <= len && count < 64; )
+                    for (int off = 0; off + 42 <= len && count < 64;)
                     {
                         int rel = Marshal.ReadInt32(buf, off), sz = Marshal.ReadInt32(buf, off + 4);
                         if (sz <= 0) break;
@@ -332,49 +238,40 @@ namespace ZenithOptimizer.Services.Tuners
                     if (count == 0) return;
                     if (maxEff > minEff)
                     {
-                        long pMask = 0, pAndEMask = 0, eCoreBit = 0; int pCoreCount = 0;
+                        long pMask = 0, peMask = 0, eBit = 0; int pCores = 0;
                         for (int i = 0; i < count; i++)
                         {
-                            if (effs[i] == maxEff) { pMask |= masks[i]; pCoreCount++; }
-                            if (effs[i] > minEff) pAndEMask |= masks[i];
-                            if (effs[i] < maxEff && eCoreBit == 0) eCoreBit = (masks[i] & -masks[i]);
+                            if (effs[i] == maxEff) { pMask |= masks[i]; pCores++; }
+                            if (effs[i] > minEff) peMask |= masks[i];
+                            if (effs[i] < maxEff && eBit == 0) eBit = masks[i] & -masks[i];
                         }
-                        int pLogicals = CountMaskBits(pMask), pAndELogicals = CountMaskBits(pAndEMask);
-                        if (eCoreBit != 0) _cachedAudioCoreMask = eCoreBit;
-                        // Smart Hybrid Affinity: never starve 2-P-core laptops (Core Ultra 5 115U / 2P+8E).
-                        _cachedGameMask = (pCoreCount >= 4 && pMask != 0) ? pMask : ((pAndELogicals >= 6 && pAndEMask != 0) ? pAndEMask : fullMask);
-                        _cachedEmulatorMask = (pCoreCount >= 4 && pLogicals >= 8 && pMask != 0) ? pMask : ((pAndELogicals >= 6 && pAndEMask != 0) ? pAndEMask : fullMask);
+                        int pLog = CountBits(pMask), peLog = CountBits(peMask);
+                        if (eBit != 0) _cachedAudioCoreMask = eBit;
+                        _cachedGameMask = (pCores >= 4 && pMask != 0) ? pMask : ((peLog >= 6 && peMask != 0) ? peMask : full);
+                        _cachedEmulatorMask = (pCores >= 4 && pLog >= 8 && pMask != 0) ? pMask : ((peLog >= 6 && peMask != 0) ? peMask : full);
                     }
                     else if (count >= 4)
                     {
-                        long physMask = 0;
-                        for (int i = 0; i < count; i++) physMask |= (masks[i] & -masks[i]);
-                        _cachedGameMask = physMask != 0 ? physMask : fullMask;
+                        long phys = 0; for (int i = 0; i < count; i++) phys |= (masks[i] & -masks[i]);
+                        _cachedGameMask = phys != 0 ? phys : full;
                     }
                 }
-                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+                catch (Exception ex) { Debug.WriteLine(ex.Message); }
                 finally { Marshal.FreeHGlobal(buf); _topologyInitialized = true; }
             }
         }
 
-        private static long ComputePerformanceCoreMask(bool isEmulator) { EnsureTopologyCached(); return isEmulator ? _cachedEmulatorMask : _cachedGameMask; }
-
-        public static bool PinProcessToPhysicalPerformanceCores(string processName, out string message)
+        public static bool PinProcessToPhysicalPerformanceCores(string procName, out string message)
         {
             try
             {
-                Process[] procs = Process.GetProcessesByName(processName);
-                if (procs == null || procs.Length == 0) { message = string.Format("{0} is not currently running. Will enforce P-Core affinity on launch.", processName); return true; }
-                bool isEmulator = processName.IndexOf("HD-Player", StringComparison.OrdinalIgnoreCase) >= 0 || processName.IndexOf("BlueStacks", StringComparison.OrdinalIgnoreCase) >= 0;
-                long mask = ComputePerformanceCoreMask(isEmulator); int pinned = 0;
-                foreach (var p in procs)
-                {
-                    try { p.ProcessorAffinity = (IntPtr)mask; pinned++; }
-                    catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
-                    finally { p.Dispose(); }
-                }
-                message = string.Format("Pinned {0} ({1} instance(s)) to optimal Performance Cores (mask 0x{2:X}).", processName, pinned, mask);
-                return true;
+                Process[] procs = Process.GetProcessesByName(procName);
+                if (procs == null || procs.Length == 0) { message = procName + " is not running. Will enforce P-Core affinity on launch."; return true; }
+                EnsureTopologyCached();
+                bool isEmu = procName.IndexOf("HD-Player", StringComparison.OrdinalIgnoreCase) >= 0 || procName.IndexOf("BlueStacks", StringComparison.OrdinalIgnoreCase) >= 0;
+                long mask = isEmu ? _cachedEmulatorMask : _cachedGameMask; int pinned = 0;
+                foreach (var p in procs) { try { p.ProcessorAffinity = (IntPtr)mask; pinned++; } catch (Exception ex) { Debug.WriteLine(ex.Message); } finally { p.Dispose(); } }
+                message = string.Format("Pinned {0} ({1} instance(s)) to Performance Cores (mask 0x{2:X}).", procName, pinned, mask); return true;
             }
             catch (Exception ex) { message = "Affinity: " + ex.Message; return false; }
         }
@@ -383,18 +280,12 @@ namespace ZenithOptimizer.Services.Tuners
         {
             try
             {
-                Process[] audioProcs = Process.GetProcessesByName("audiodg");
-                if (audioProcs == null || audioProcs.Length == 0) { message = "AudioDG service active in standard mode."; return true; }
+                Process[] procs = Process.GetProcessesByName("audiodg");
+                if (procs == null || procs.Length == 0) { message = "AudioDG service active in standard mode."; return true; }
                 EnsureTopologyCached();
-                long audioMask = _cachedAudioCoreMask != 0 ? _cachedAudioCoreMask : 2L;
-                foreach (var p in audioProcs)
-                {
-                    try { p.ProcessorAffinity = (IntPtr)audioMask; p.PriorityClass = ProcessPriorityClass.High; }
-                    catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
-                    finally { p.Dispose(); }
-                }
-                message = string.Format("AudioDG engine isolated to dedicated secondary CPU Core (mask 0x{0:X}) with High priority.", audioMask);
-                return true;
+                long mask = _cachedAudioCoreMask != 0 ? _cachedAudioCoreMask : 2L;
+                foreach (var p in procs) { try { p.ProcessorAffinity = (IntPtr)mask; p.PriorityClass = ProcessPriorityClass.High; } catch (Exception ex) { Debug.WriteLine(ex.Message); } finally { p.Dispose(); } }
+                message = string.Format("AudioDG isolated to Core mask 0x{0:X} at High priority.", mask); return true;
             }
             catch (Exception ex) { message = "Audio isolation: " + ex.Message; return false; }
         }
@@ -403,19 +294,18 @@ namespace ZenithOptimizer.Services.Tuners
         {
             if (value == null) { dict[key] = ""; return; }
             if (value is bool || value is int || value is long || value is double || value is float) { dict[key] = value; return; }
-            string s = value.ToString().Trim(); long lVal; double dVal;
+            string s = value.ToString().Trim(); long lv; double dv;
             if (s.Equals("true", StringComparison.OrdinalIgnoreCase)) dict[key] = true;
             else if (s.Equals("false", StringComparison.OrdinalIgnoreCase)) dict[key] = false;
-            else if (long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out lVal)) dict[key] = lVal;
-            else if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out dVal)) dict[key] = dVal;
+            else if (long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out lv)) dict[key] = lv;
+            else if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out dv)) dict[key] = dv;
             else { if (s.Length >= 2 && s.StartsWith("\"") && s.EndsWith("\"")) s = s.Substring(1, s.Length - 2); dict[key] = s; }
         }
 
         public static string UpdateJsonSetting(string content, string key, object value)
         {
             if (string.IsNullOrEmpty(key)) return content ?? "{\r\n}";
-            var single = new Dictionary<string, object>(1); single[key] = value;
-            return UpdateJsonSettings(content, single);
+            return UpdateJsonSettings(content, new Dictionary<string, object>(1) { { key, value } });
         }
 
         public static string UpdateJsonSettings(string content, Dictionary<string, object> updates)
@@ -423,32 +313,26 @@ namespace ZenithOptimizer.Services.Tuners
             if (updates == null || updates.Count == 0) return content ?? "{\r\n}";
             Dictionary<string, object> dict = null;
             if (!string.IsNullOrWhiteSpace(content))
-                try { dict = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(content); }
-                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+                try { dict = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(content); } catch (Exception ex) { Debug.WriteLine(ex.Message); }
             if (dict == null) dict = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-            foreach (var kvp in updates) if (!string.IsNullOrEmpty(kvp.Key)) ApplyJsonValue(dict, kvp.Key, kvp.Value);
+            foreach (var kv in updates) if (!string.IsNullOrEmpty(kv.Key)) ApplyJsonValue(dict, kv.Key, kv.Value);
             return SerializeFormattedJson(dict);
         }
 
         public static string SerializeFormattedJson(Dictionary<string, object> dict)
         {
-            var sb = new StringBuilder();
-            sb.AppendLine("{");
-            int i = 0, count = dict.Count;
-            foreach (var kvp in dict)
+            var sb = new StringBuilder("{\r\n");
+            int i = 0, n = dict.Count;
+            foreach (var kv in dict)
             {
-                i++;
-                sb.Append("  \"").Append(kvp.Key).Append("\": ");
-                if (kvp.Value is bool) sb.Append((bool)kvp.Value ? "true" : "false");
-                else if (kvp.Value is int || kvp.Value is long || kvp.Value is short || kvp.Value is byte) sb.Append(kvp.Value.ToString());
-                else if (kvp.Value is double || kvp.Value is float || kvp.Value is decimal)
-                    sb.Append(string.Format(CultureInfo.InvariantCulture, "{0}", kvp.Value));
-                else sb.Append("\"").Append((kvp.Value != null ? kvp.Value.ToString() : "").Replace("\"", "\\\"")).Append("\"");
-                if (i < count) sb.Append(",");
-                sb.AppendLine();
+                i++; sb.Append("  \"").Append(kv.Key).Append("\": ");
+                if (kv.Value is bool) sb.Append((bool)kv.Value ? "true" : "false");
+                else if (kv.Value is int || kv.Value is long || kv.Value is short || kv.Value is byte) sb.Append(kv.Value);
+                else if (kv.Value is double || kv.Value is float || kv.Value is decimal) sb.AppendFormat(CultureInfo.InvariantCulture, "{0}", kv.Value);
+                else sb.Append("\"").Append((kv.Value != null ? kv.Value.ToString() : "").Replace("\"", "\\\"")).Append("\"");
+                sb.AppendLine(i < n ? "," : "");
             }
-            sb.AppendLine("}");
-            return sb.ToString();
+            return sb.AppendLine("}").ToString();
         }
 
         private static bool HasRegistryValueMatch(string subKey, string exeName, params string[] tokens)
@@ -456,19 +340,15 @@ namespace ZenithOptimizer.Services.Tuners
             try
             {
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(subKey))
-                {
-                    if (key == null) return false;
-                    foreach (string valName in key.GetValueNames())
-                    {
-                        if (!valName.EndsWith(exeName, StringComparison.OrdinalIgnoreCase)) continue;
-                        object val = key.GetValue(valName);
-                        if (val == null) continue;
-                        string s = val.ToString();
-                        foreach (string tok in tokens) if (s.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0) return true;
-                    }
-                }
+                    if (key != null)
+                        foreach (string vn in key.GetValueNames())
+                        {
+                            if (!vn.EndsWith(exeName, StringComparison.OrdinalIgnoreCase)) continue;
+                            string s = Convert.ToString(key.GetValue(vn));
+                            foreach (string tok in tokens) if (s.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                        }
             }
-            catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); }
             return false;
         }
 
@@ -478,16 +358,14 @@ namespace ZenithOptimizer.Services.Tuners
         public static string RegexReplaceOrInsert(string content, string key, string value)
         {
             if (string.IsNullOrEmpty(content)) content = "";
-            string trimmed = content.Trim();
-            if (trimmed.StartsWith("{") || key.StartsWith("FFlag") || key.StartsWith("DFInt") || key.StartsWith("FInt") || key.StartsWith("DFFlag"))
+            if (content.Trim().StartsWith("{") || key.StartsWith("FFlag") || key.StartsWith("DFInt") || key.StartsWith("FInt") || key.StartsWith("DFFlag"))
                 return UpdateJsonSetting(content, key, value);
             if (key.StartsWith("bst.") && !value.StartsWith("\"")) value = "\"" + value + "\"";
             if (content.IndexOf(key, StringComparison.Ordinal) >= 0)
             {
-                Regex rx = GetCachedRegex(@"(?m)^(" + Regex.Escape(key) + @"=)(.*)", RegexOptions.None);
                 bool matched = false;
-                string updated = rx.Replace(content, delegate(Match m) { matched = true; return m.Groups[1].Value + value; });
-                if (matched) return updated;
+                string upd = GetCachedRegex(@"(?m)^(" + Regex.Escape(key) + @"=)(.*)", RegexOptions.None).Replace(content, m => { matched = true; return m.Groups[1].Value + value; });
+                if (matched) return upd;
             }
             return key.StartsWith("bst.") ? content : (content + "\r\n" + key + "=" + value);
         }
