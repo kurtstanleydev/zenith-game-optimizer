@@ -1,5 +1,5 @@
 ﻿using System;
-using System.Collections.Generic;
+using System.Diagnostics;
 using System.Net.NetworkInformation;
 using System.Security.Principal;
 using Microsoft.Win32;
@@ -12,6 +12,18 @@ namespace ZenithOptimizer.Services
         private const string TcpInterfacesKey = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
         private static readonly bool _isAdmin = ComputeIsAdministrator();
 
+        public bool IsAdministrator() { return _isAdmin; }
+
+        private static bool ComputeIsAdministrator()
+        {
+            try
+            {
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                    return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); return false; }
+        }
+
         public string TestPing(out long roundtripMs)
         {
             roundtripMs = -1;
@@ -19,33 +31,27 @@ namespace ZenithOptimizer.Services
             {
                 using (Ping p = new Ping())
                 {
-                    PingReply reply = p.Send("1.1.1.1", 1500);
-                    if (reply != null && reply.Status == IPStatus.Success)
+                    PingReply r = p.Send("1.1.1.1", 1500);
+                    if (r != null && r.Status == IPStatus.Success)
                     {
-                        roundtripMs = reply.RoundtripTime;
-                        string quality = roundtripMs < 30 ? "Ultra-Low Ping (Esports Ready)" : (roundtripMs < 60 ? "Good Ping (Smooth)" : "Moderate Ping");
-                        return string.Format("{0} ms • {1}", roundtripMs, quality);
+                        roundtripMs = r.RoundtripTime;
+                        string q = roundtripMs < 30 ? "Ultra-Low Ping (Esports Ready)" : (roundtripMs < 60 ? "Good Ping (Smooth)" : "Moderate Ping");
+                        return string.Format("{0} ms • {1}", roundtripMs, q);
                     }
                 }
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-            return "Unable to test ping. Please check your internet connection.";
+            catch (Exception ex) { Debug.WriteLine(ex.Message); }
+            return "Unable to test ping. Check your internet connection.";
         }
 
         public string BenchmarkConnection(string host, out long avgPing, out long jitterMs, out int packetLossPercent)
         {
-            avgPing = -1;
-            jitterMs = 0;
-            packetLossPercent = 100;
-
+            avgPing = -1; jitterMs = 0; packetLossPercent = 100;
             if (string.IsNullOrEmpty(host)) host = "1.1.1.1";
 
-            long totalMs = 0;
-            long minMs = long.MaxValue;
-            long maxMs = long.MinValue;
-            int successfulReplies = 0;
-            int samples = 4;
-
+            long totalMs = 0, minMs = long.MaxValue, maxMs = long.MinValue;
+            int ok = 0;
+            const int samples = 4;
             try
             {
                 using (Ping p = new Ping())
@@ -54,64 +60,31 @@ namespace ZenithOptimizer.Services
                     {
                         try
                         {
-                            PingReply reply = p.Send(host, 1200);
-                            if (reply != null && reply.Status == IPStatus.Success)
+                            PingReply r = p.Send(host, 1200);
+                            if (r != null && r.Status == IPStatus.Success)
                             {
-                                successfulReplies++;
-                                totalMs += reply.RoundtripTime;
-                                if (reply.RoundtripTime < minMs) minMs = reply.RoundtripTime;
-                                if (reply.RoundtripTime > maxMs) maxMs = reply.RoundtripTime;
+                                ok++; totalMs += r.RoundtripTime;
+                                if (r.RoundtripTime < minMs) minMs = r.RoundtripTime;
+                                if (r.RoundtripTime > maxMs) maxMs = r.RoundtripTime;
                             }
                         }
-                        catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                        catch (Exception ex) { Debug.WriteLine(ex.Message); }
                     }
                 }
 
-                if (successfulReplies > 0)
+                if (ok > 0)
                 {
-                    avgPing = totalMs / successfulReplies;
-                    jitterMs = (maxMs >= minMs) ? (maxMs - minMs) : 0;
-                    packetLossPercent = (int)Math.Round(((double)(samples - successfulReplies) / samples) * 100.0);
-
-                    string rating = "Esports Ready (Flawless)";
-                    if (avgPing > 60 || jitterMs > 15 || packetLossPercent > 0)
-                    {
-                        rating = "Good (Minor Jitter)";
-                    }
-                    if (avgPing > 100 || packetLossPercent > 10)
-                    {
-                        rating = "Moderate / High Latency";
-                    }
-
+                    avgPing = totalMs / ok;
+                    jitterMs = maxMs >= minMs ? (maxMs - minMs) : 0;
+                    packetLossPercent = (int)Math.Round(((double)(samples - ok) / samples) * 100.0);
+                    string rating = (avgPing > 100 || packetLossPercent > 10) ? "Moderate / High Latency"
+                        : ((avgPing > 60 || jitterMs > 15 || packetLossPercent > 0) ? "Good (Minor Jitter)" : "Esports Ready (Flawless)");
                     return string.Format("{0} ms avg (Min: {1}ms, Max: {2}ms, Jitter: ±{3}ms, Loss: {4}%) • {5}",
                         avgPing, minMs, maxMs, jitterMs, packetLossPercent, rating);
                 }
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-
+            catch (Exception ex) { Debug.WriteLine(ex.Message); }
             return "Ping test timed out. Verify your internet connection.";
-        }
-
-        public bool IsAdministrator()
-        {
-            return _isAdmin;
-        }
-
-        private static bool ComputeIsAdministrator()
-        {
-            try
-            {
-                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
-                {
-                    WindowsPrincipal principal = new WindowsPrincipal(identity);
-                    return principal.IsInRole(WindowsBuiltInRole.Administrator);
-                }
-            }
-            catch (Exception exDiag)
-            {
-                System.Diagnostics.Debug.WriteLine(exDiag.Message);
-                return false;
-            }
         }
 
         private static bool HasConfiguredIp(RegistryKey adapter)
@@ -119,24 +92,12 @@ namespace ZenithOptimizer.Services
             object ip = adapter.GetValue("IPAddress");
             if (ip is string[])
             {
-                foreach (string s in (string[])ip)
-                {
-                    if (!string.IsNullOrWhiteSpace(s) && s != "0.0.0.0") return true;
-                }
+                foreach (string s in (string[])ip) if (!string.IsNullOrWhiteSpace(s) && s != "0.0.0.0") return true;
             }
-            else if (ip is string)
-            {
-                string s = ((string)ip).Trim();
-                if (!string.IsNullOrEmpty(s) && s != "0.0.0.0") return true;
-            }
+            else if (ip is string && !string.IsNullOrWhiteSpace((string)ip) && ((string)ip).Trim() != "0.0.0.0") return true;
 
-            object dhcpIp = adapter.GetValue("DhcpIPAddress");
-            if (dhcpIp is string)
-            {
-                string s = ((string)dhcpIp).Trim();
-                if (!string.IsNullOrEmpty(s) && s != "0.0.0.0") return true;
-            }
-            return false;
+            object dhcp = adapter.GetValue("DhcpIPAddress");
+            return dhcp is string && !string.IsNullOrWhiteSpace((string)dhcp) && ((string)dhcp).Trim() != "0.0.0.0";
         }
 
         public bool IsOptimized()
@@ -145,31 +106,18 @@ namespace ZenithOptimizer.Services
             {
                 using (RegistryKey key = Registry.LocalMachine.OpenSubKey(SystemProfileKey))
                 {
-                    if (key != null)
-                    {
-                        object val = key.GetValue("NetworkThrottlingIndex");
-                        if (val is int && (int)val == unchecked((int)0xFFFFFFFF))
-                        {
-                            return true;
-                        }
-                    }
+                    object val = key != null ? key.GetValue("NetworkThrottlingIndex") : null;
+                    return val is int && (int)val == unchecked((int)0xFFFFFFFF);
                 }
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-            return false;
+            catch (Exception ex) { Debug.WriteLine(ex.Message); return false; }
         }
 
         public bool ApplyNetworkOptimizations(out string message)
         {
-            if (!IsAdministrator())
-            {
-                message = "Administrator privileges required to update network registry keys.";
-                return false;
-            }
-
+            if (!IsAdministrator()) { message = "Administrator privileges required to update network registry keys."; return false; }
             try
             {
-                // 1. Multimedia network responsiveness
                 using (RegistryKey key = Registry.LocalMachine.OpenSubKey(SystemProfileKey, true))
                 {
                     if (key != null)
@@ -178,46 +126,27 @@ namespace ZenithOptimizer.Services
                         key.SetValue("SystemResponsiveness", 0, RegistryValueKind.DWord);
                     }
                 }
-
-                // 2. Disable Nagle's Algorithm for active network adapters
-                using (RegistryKey interfaces = Registry.LocalMachine.OpenSubKey(TcpInterfacesKey, true))
+                using (RegistryKey ifaces = Registry.LocalMachine.OpenSubKey(TcpInterfacesKey, true))
                 {
-                    if (interfaces != null)
-                    {
-                        string[] subKeys = interfaces.GetSubKeyNames();
-                        foreach (string sub in subKeys)
-                        {
-                            using (RegistryKey adapter = interfaces.OpenSubKey(sub, true))
-                            {
-                                if (adapter != null && HasConfiguredIp(adapter))
+                    if (ifaces != null)
+                        foreach (string sub in ifaces.GetSubKeyNames())
+                            using (RegistryKey ad = ifaces.OpenSubKey(sub, true))
+                                if (ad != null && HasConfiguredIp(ad))
                                 {
-                                    adapter.SetValue("TcpAckFrequency", 1, RegistryValueKind.DWord);
-                                    adapter.SetValue("TCPNoDelay", 1, RegistryValueKind.DWord);
-                                    adapter.SetValue("TcpDelAckTicks", 0, RegistryValueKind.DWord);
+                                    ad.SetValue("TcpAckFrequency", 1, RegistryValueKind.DWord);
+                                    ad.SetValue("TCPNoDelay", 1, RegistryValueKind.DWord);
+                                    ad.SetValue("TcpDelAckTicks", 0, RegistryValueKind.DWord);
                                 }
-                            }
-                        }
-                    }
                 }
-
-                message = "Asset & download throughput optimization active (TCPNoDelay & unthrottled multimedia network throughput enabled. Note: Competitive game state packets use UDP).";
+                message = "Low-latency network optimization active (TCPNoDelay & unthrottled multimedia network throughput).";
                 return true;
             }
-            catch (Exception ex)
-            {
-                message = "Failed to apply network tweaks: " + ex.Message;
-                return false;
-            }
+            catch (Exception ex) { message = "Failed to apply network tweaks: " + ex.Message; return false; }
         }
 
         public bool RestoreDefaultNetworkSettings(out string message)
         {
-            if (!IsAdministrator())
-            {
-                message = "Administrator privileges required to restore network settings.";
-                return false;
-            }
-
+            if (!IsAdministrator()) { message = "Administrator privileges required to restore network settings."; return false; }
             try
             {
                 using (RegistryKey key = Registry.LocalMachine.OpenSubKey(SystemProfileKey, true))
@@ -228,35 +157,22 @@ namespace ZenithOptimizer.Services
                         key.SetValue("SystemResponsiveness", 20, RegistryValueKind.DWord);
                     }
                 }
-
-                using (RegistryKey interfaces = Registry.LocalMachine.OpenSubKey(TcpInterfacesKey, true))
+                using (RegistryKey ifaces = Registry.LocalMachine.OpenSubKey(TcpInterfacesKey, true))
                 {
-                    if (interfaces != null)
-                    {
-                        string[] subKeys = interfaces.GetSubKeyNames();
-                        foreach (string sub in subKeys)
-                        {
-                            using (RegistryKey adapter = interfaces.OpenSubKey(sub, true))
-                            {
-                                if (adapter != null)
+                    if (ifaces != null)
+                        foreach (string sub in ifaces.GetSubKeyNames())
+                            using (RegistryKey ad = ifaces.OpenSubKey(sub, true))
+                                if (ad != null)
                                 {
-                                    try { adapter.DeleteValue("TcpAckFrequency", false); } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-                                    try { adapter.DeleteValue("TCPNoDelay", false); } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-                                    try { adapter.DeleteValue("TcpDelAckTicks", false); } catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                                    try { ad.DeleteValue("TcpAckFrequency", false); } catch (Exception ex) { Debug.WriteLine(ex.Message); }
+                                    try { ad.DeleteValue("TCPNoDelay", false); } catch (Exception ex) { Debug.WriteLine(ex.Message); }
+                                    try { ad.DeleteValue("TcpDelAckTicks", false); } catch (Exception ex) { Debug.WriteLine(ex.Message); }
                                 }
-                            }
-                        }
-                    }
                 }
-
                 message = "Windows network defaults restored successfully.";
                 return true;
             }
-            catch (Exception ex)
-            {
-                message = "Failed to restore defaults: " + ex.Message;
-                return false;
-            }
+            catch (Exception ex) { message = "Failed to restore defaults: " + ex.Message; return false; }
         }
     }
 }

@@ -11,8 +11,7 @@ namespace ZenithOptimizer.Services
     public partial class ProcessMonitorService
     {
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetSystemTimes(out System.Runtime.InteropServices.ComTypes.FILETIME idleTime, out System.Runtime.InteropServices.ComTypes.FILETIME kernelTime, out System.Runtime.InteropServices.ComTypes.FILETIME userTime);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetSystemTimes(out System.Runtime.InteropServices.ComTypes.FILETIME idle, out System.Runtime.InteropServices.ComTypes.FILETIME kernel, out System.Runtime.InteropServices.ComTypes.FILETIME user);
         [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
@@ -22,64 +21,32 @@ namespace ZenithOptimizer.Services
         [DllImport("user32.dll", SetLastError = true)] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
         private const uint GW_OWNER = 4;
 
-        private struct CompiledProcName
-        {
-            public char[] LowerChars;
-            public int Hash;
-            public GameProfile Profile;
-        }
+        private struct CompiledProcName { public char[] LowerChars; public int Hash; public GameProfile Profile; }
 
         private static readonly object _ntQueryLock = new object();
         private static IntPtr _ntProcBuf = IntPtr.Zero;
-        private static int _ntProcBufSize = 0;
-
+        private static int _ntProcBufSize;
         private static readonly HashSet<string> ExcludedUserAppNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "explorer", "ZenithOptimizer", "ZenithTests",
-            "ShellExperienceHost", "SearchHost", "ApplicationFrameHost", "Taskmgr", "TextInputHost"
-        };
+        { "explorer", "ZenithOptimizer", "ZenithTests", "ShellExperienceHost", "SearchHost", "ApplicationFrameHost", "Taskmgr", "TextInputHost" };
 
-        // Smoothed CPU & RAM EMA telemetry state
-        private long _prevIdleTime = 0;
-        private long _prevTotalTime = 0;
-        private bool _hasCpuSample = false;
-        private double _smoothedCpuUsage = 0.0;
-        private double _cachedCpuUsage = 0.0;
-
-        private bool _hasRamSample = false;
-        private double _smoothedRamUsedGb = 0.0;
-        private double _smoothedRamPercent = 0.0;
-
-        private string _cachedPowerPlan = null;
-        private bool _cachedHags = false;
-        private bool _cachedGameMode = false;
-        private bool _cachedGameDvr = false;
-        private int _telemetryTickCount = 0;
-        private uint _lastFgPid = 0;
-        private int _idleScanTick = 0;
+        private long _prevIdleTime, _prevTotalTime;
+        private bool _hasCpuSample, _hasRamSample, _cachedHags, _cachedGameMode, _cachedGameDvr, _hasLongProfileNames;
+        private double _smoothedCpuUsage, _cachedCpuUsage, _smoothedRamUsedGb, _smoothedRamPercent;
+        private string _cachedPowerPlan;
+        private int _telemetryTickCount, _idleScanTick, _profilesVersion = 1, _cachedProfileVersion, _cachedProfileCount = -1;
+        private uint _lastFgPid;
+        private ulong _profileLenMask;
         private readonly SystemTelemetry _reusableTelemetry = new SystemTelemetry();
-
-        // Cached process-name (with and without .exe) -> GameProfile map for zero-allocation O(1) scans
         private readonly Dictionary<string, GameProfile> _profileLookup = new Dictionary<string, GameProfile>(StringComparer.OrdinalIgnoreCase);
         private readonly List<CompiledProcName> _compiledProfiles = new List<CompiledProcName>(32);
         private readonly char[] _scanCharBuf = new char[260];
-        private ulong _profileLenMask = 0;
-        private bool _hasLongProfileNames = false;
-        private int _profilesVersion = 1;
-        private int _cachedProfileVersion = 0;
-        private int _cachedProfileCount = -1;
 
         private static int HashLowerChars(char[] buf, int len)
         {
             unchecked
             {
                 int hash = (int)2166136261;
-                for (int i = 0; i < len; i++)
-                {
-                    char c = buf[i];
-                    if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
-                    hash = (hash ^ c) * 16777619;
-                }
+                for (int i = 0; i < len; i++) { char c = buf[i]; if (c >= 'A' && c <= 'Z') c = (char)(c + 32); hash = (hash ^ c) * 16777619; }
                 return hash;
             }
         }
@@ -88,114 +55,77 @@ namespace ZenithOptimizer.Services
         {
             char[] lower = name.ToLowerInvariant().ToCharArray();
             _compiledProfiles.Add(new CompiledProcName { LowerChars = lower, Hash = HashLowerChars(lower, lower.Length), Profile = profile });
-            if (lower.Length < 64) _profileLenMask |= (1UL << lower.Length);
-            else _hasLongProfileNames = true;
+            if (lower.Length < 64) _profileLenMask |= (1UL << lower.Length); else _hasLongProfileNames = true;
         }
 
         private void EnsureProfileLookupCurrent()
         {
-            if (Volatile.Read(ref _profilesVersion) == _cachedProfileVersion && _profiles.Count == _cachedProfileCount && _profileLookup.Count > 0)
-                return;
-
+            if (Volatile.Read(ref _profilesVersion) == _cachedProfileVersion && _profiles.Count == _cachedProfileCount && _profileLookup.Count > 0) return;
             lock (_stateLock)
             {
-                int version = Volatile.Read(ref _profilesVersion);
-                if (version == _cachedProfileVersion && _profiles.Count == _cachedProfileCount && _profileLookup.Count > 0)
-                    return;
-
-                _profileLookup.Clear();
-                _compiledProfiles.Clear();
-                _profileLenMask = 0;
-                _hasLongProfileNames = false;
+                int ver = Volatile.Read(ref _profilesVersion);
+                if (ver == _cachedProfileVersion && _profiles.Count == _cachedProfileCount && _profileLookup.Count > 0) return;
+                _profileLookup.Clear(); _compiledProfiles.Clear(); _profileLenMask = 0; _hasLongProfileNames = false;
                 for (int i = 0; i < _profiles.Count; i++)
                 {
-                    var profile = _profiles[i];
-                    if (profile == null || profile.ProcessNames == null) continue;
-                    for (int j = 0; j < profile.ProcessNames.Count; j++)
+                    var p = _profiles[i];
+                    if (p == null || p.ProcessNames == null) continue;
+                    for (int j = 0; j < p.ProcessNames.Count; j++)
                     {
-                        string procName = MemoryPurgeService.StripExeSuffix(profile.ProcessNames[j]);
-                        if (string.IsNullOrEmpty(procName)) continue;
-                        if (!_profileLookup.ContainsKey(procName)) { _profileLookup[procName] = profile; AddCompiledEntry(procName, profile); }
-                        string withExe = procName + ".exe";
-                        if (!_profileLookup.ContainsKey(withExe)) { _profileLookup[withExe] = profile; AddCompiledEntry(withExe, profile); }
+                        string pn = MemoryPurgeService.StripExeSuffix(p.ProcessNames[j]);
+                        if (string.IsNullOrEmpty(pn)) continue;
+                        if (!_profileLookup.ContainsKey(pn)) { _profileLookup[pn] = p; AddCompiledEntry(pn, p); }
+                        string exe = pn + ".exe";
+                        if (!_profileLookup.ContainsKey(exe)) { _profileLookup[exe] = p; AddCompiledEntry(exe, p); }
                     }
                 }
-                _cachedProfileVersion = version;
-                _cachedProfileCount = _profiles.Count;
+                _cachedProfileVersion = ver; _cachedProfileCount = _profiles.Count;
             }
         }
 
-        private GameProfile MatchCompiledBuffer(int charLen, GameProfile filterProfile)
+        private GameProfile MatchCompiledBuffer(int charLen, GameProfile filter)
         {
             int h = HashLowerChars(_scanCharBuf, charLen);
-            int count = _compiledProfiles.Count;
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < _compiledProfiles.Count; i++)
             {
                 CompiledProcName cpn = _compiledProfiles[i];
-                if (cpn.Hash != h || cpn.LowerChars.Length != charLen) continue;
-                if (filterProfile != null && !ReferenceEquals(cpn.Profile, filterProfile)) continue;
+                if (cpn.Hash != h || cpn.LowerChars.Length != charLen || (filter != null && !ReferenceEquals(cpn.Profile, filter))) continue;
                 bool eq = true;
-                for (int k = 0; k < charLen; k++)
-                {
-                    char c = _scanCharBuf[k];
-                    if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
-                    if (c != cpn.LowerChars[k]) { eq = false; break; }
-                }
+                for (int k = 0; k < charLen; k++) { char c = _scanCharBuf[k]; if (c >= 'A' && c <= 'Z') c = (char)(c + 32); if (c != cpn.LowerChars[k]) { eq = false; break; } }
                 if (eq) return cpn.Profile;
             }
             return null;
         }
 
-        private bool TryFindMatchingProfileFast(GameProfile filterProfile, out GameProfile matchedProfile, out uint matchedPid)
+        private bool TryFindMatchingProfileFast(GameProfile filter, out GameProfile matchedProfile, out uint matchedPid)
         {
-            matchedProfile = null;
-            matchedPid = 0;
-            int imgBufOff = (IntPtr.Size == 8) ? 64 : 60;
-            int pidOff = (IntPtr.Size == 8) ? 80 : 68;
-
+            matchedProfile = null; matchedPid = 0;
+            int imgOff = IntPtr.Size == 8 ? 64 : 60, pidOff = IntPtr.Size == 8 ? 80 : 68;
             lock (_ntQueryLock)
             {
                 if (!MemoryPurgeService.QueryNtProcessBuffer(ref _ntProcBuf, ref _ntProcBufSize))
                 {
-                    GameProfile fbFound = null;
-                    uint fbPid = 0;
-                    MemoryPurgeService.EnumerateProcesses((pid, procName) =>
-                    {
-                        GameProfile cand;
-                        if (_profileLookup.TryGetValue(procName, out cand) && (filterProfile == null || ReferenceEquals(cand, filterProfile)))
-                        {
-                            fbFound = cand; fbPid = pid; return false;
-                        }
-                        return true;
-                    });
-                    matchedProfile = fbFound;
-                    matchedPid = fbPid;
-                    return fbFound != null;
+                    GameProfile fb = null; uint fp = 0;
+                    MemoryPurgeService.EnumerateProcesses((pid, name) => { GameProfile c; if (_profileLookup.TryGetValue(name, out c) && (filter == null || ReferenceEquals(c, filter))) { fb = c; fp = pid; return false; } return true; });
+                    matchedProfile = fb; matchedPid = fp; return fb != null;
                 }
-
-                int offset = 0;
+                int off = 0;
                 while (true)
                 {
-                    IntPtr entryPtr = IntPtr.Add(_ntProcBuf, offset);
-                    int nextOffset = Marshal.ReadInt32(entryPtr, 0);
-                    int charLen = ((ushort)Marshal.ReadInt16(entryPtr, 56)) >> 1;
-
-                    if (charLen > 0 && charLen < 260 && (_hasLongProfileNames || (charLen < 64 && (_profileLenMask & (1UL << charLen)) != 0)))
+                    IntPtr ptr = IntPtr.Add(_ntProcBuf, off);
+                    int next = Marshal.ReadInt32(ptr, 0), len = ((ushort)Marshal.ReadInt16(ptr, 56)) >> 1;
+                    if (len > 0 && len < 260 && (_hasLongProfileNames || (len < 64 && (_profileLenMask & (1UL << len)) != 0)))
                     {
-                        IntPtr imgBuf = Marshal.ReadIntPtr(entryPtr, imgBufOff);
-                        if (imgBuf != IntPtr.Zero)
+                        IntPtr img = Marshal.ReadIntPtr(ptr, imgOff);
+                        if (img != IntPtr.Zero)
                         {
-                            Marshal.Copy(imgBuf, _scanCharBuf, 0, charLen);
-                            GameProfile hit = MatchCompiledBuffer(charLen, filterProfile);
-                            if (hit != null)
-                            {
-                                long pid = Marshal.ReadIntPtr(entryPtr, pidOff).ToInt64();
-                                if (pid > 4) { matchedProfile = hit; matchedPid = (uint)pid; return true; }
-                            }
+                            Marshal.Copy(img, _scanCharBuf, 0, len);
+                            GameProfile hit = MatchCompiledBuffer(len, filter);
+                            if (hit != null) { long pid = Marshal.ReadIntPtr(ptr, pidOff).ToInt64(); if (pid > 4) { matchedProfile = hit; matchedPid = (uint)pid; return true; } }
                         }
                     }
-                    if (nextOffset <= 0) break;
-                    offset += nextOffset;
+                    if (next <= 0) break;
+                    off += next;
                 }
             }
             return false;
@@ -206,46 +136,32 @@ namespace ZenithOptimizer.Services
             matchedProcess = null;
             if (profile == null || profile.ProcessNames == null || profile.ProcessNames.Count == 0) return false;
             EnsureProfileLookupCurrent();
-            GameProfile found;
-            uint matchedPid;
-            return TryFindMatchingProfileFast(profile, out found, out matchedPid) && TryOpenLiveProcess(matchedPid, out matchedProcess);
+            GameProfile found; uint pid;
+            return TryFindMatchingProfileFast(profile, out found, out pid) && TryOpenLiveProcess(pid, out matchedProcess);
         }
 
         private bool TryFindAnyRunningProfile(out GameProfile matchedProfile, out Process matchedProcess)
         {
-            matchedProfile = null;
-            matchedProcess = null;
+            matchedProfile = null; matchedProcess = null;
             EnsureProfileLookupCurrent();
             if (_compiledProfiles.Count == 0) return false;
 
-            // Fast path (~0.005-0.03ms): inspect foreground window PID first and skip full kernel snapshot on unchanged idle ticks
-            IntPtr fgWnd = GetForegroundWindow();
-            if (fgWnd != IntPtr.Zero)
+            IntPtr fg = GetForegroundWindow();
+            if (fg != IntPtr.Zero)
             {
-                uint fgPid;
-                GetWindowThreadProcessId(fgWnd, out fgPid);
+                uint fgPid; GetWindowThreadProcessId(fg, out fgPid);
                 if (fgPid > 4 && fgPid != _lastFgPid)
                 {
                     _lastFgPid = fgPid;
                     string fgName = MemoryPurgeService.QueryProcessNameByPid(fgPid);
-                    GameProfile fgHit;
-                    if (!string.IsNullOrEmpty(fgName) && _profileLookup.TryGetValue(fgName, out fgHit) && TryOpenLiveProcess(fgPid, out matchedProcess))
-                    {
-                        matchedProfile = fgHit;
-                        return true;
-                    }
+                    GameProfile hit;
+                    if (!string.IsNullOrEmpty(fgName) && _profileLookup.TryGetValue(fgName, out hit) && TryOpenLiveProcess(fgPid, out matchedProcess)) { matchedProfile = hit; return true; }
                 }
             }
-            int scanTick = _idleScanTick++;
-            if (scanTick > 0 && (scanTick % 8) != 0) return false;
+            if ((_idleScanTick++) > 0 && ((_idleScanTick - 1) % 8) != 0) return false;
 
-            GameProfile found;
-            uint matchedPid;
-            if (TryFindMatchingProfileFast(null, out found, out matchedPid) && found != null && TryOpenLiveProcess(matchedPid, out matchedProcess))
-            {
-                matchedProfile = found;
-                return true;
-            }
+            GameProfile found; uint pid;
+            if (TryFindMatchingProfileFast(null, out found, out pid) && found != null && TryOpenLiveProcess(pid, out matchedProcess)) { matchedProfile = found; return true; }
             return false;
         }
 
@@ -253,108 +169,75 @@ namespace ZenithOptimizer.Services
         {
             liveProcess = null;
             if (pid == 0) return false;
-            try
-            {
-                Process p = Process.GetProcessById((int)pid);
-                if (!p.HasExited) { liveProcess = p; return true; }
-                p.Dispose();
-            }
-            catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Telemetry] Open matched PID error: " + ex.Message); }
+            try { Process p = Process.GetProcessById((int)pid); if (!p.HasExited) { liveProcess = p; return true; } p.Dispose(); }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); }
             return false;
         }
 
         public List<RunningAppInfo> GetRunningUserApplications()
         {
             var list = new List<RunningAppInfo>();
-            var seenPids = new HashSet<uint>();
-            var titleBuf = new StringBuilder(256);
-
+            var seen = new HashSet<uint>();
+            var buf = new StringBuilder(256);
             try
             {
-                EnumWindows((hWnd, lParam) =>
+                EnumWindows((hWnd, lp) =>
                 {
                     try
                     {
                         if (!IsWindowVisible(hWnd) || GetWindow(hWnd, GW_OWNER) != IntPtr.Zero) return true;
-                        int textLen = GetWindowTextLength(hWnd);
-                        if (textLen <= 0) return true;
-
-                        uint pid;
-                        GetWindowThreadProcessId(hWnd, out pid);
-                        if (pid <= 4 || !seenPids.Add(pid)) return true;
-
-                        titleBuf.Clear();
-                        if (titleBuf.Capacity < textLen + 1) titleBuf.EnsureCapacity(textLen + 1);
-                        GetWindowText(hWnd, titleBuf, titleBuf.Capacity);
-                        string title = titleBuf.ToString().Trim();
+                        int len = GetWindowTextLength(hWnd); if (len <= 0) return true;
+                        uint pid; GetWindowThreadProcessId(hWnd, out pid);
+                        if (pid <= 4 || !seen.Add(pid)) return true;
+                        buf.Clear(); if (buf.Capacity < len + 1) buf.EnsureCapacity(len + 1);
+                        GetWindowText(hWnd, buf, buf.Capacity);
+                        string title = buf.ToString().Trim();
                         if (string.IsNullOrEmpty(title)) return true;
-
                         string pName = MemoryPurgeService.QueryProcessNameByPid(pid);
                         if (!string.IsNullOrEmpty(pName) && !ExcludedUserAppNames.Contains(pName))
                             list.Add(new RunningAppInfo { ProcessName = pName, WindowTitle = title, ProcessId = (int)pid });
                     }
-                    catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Telemetry] Window inspect error: " + ex.Message); }
+                    catch (Exception ex) { Debug.WriteLine(ex.Message); }
                     return true;
                 }, IntPtr.Zero);
             }
-            catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Telemetry] GetRunningUserApplications error: " + ex.Message); }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); }
             return list;
         }
 
         private void CollectTelemetry()
         {
             if (Volatile.Read(ref _isDisposed) != 0) return;
-            double cpuUsage = GetCpuUsageFast();
+            double cpu = GetCpuUsageFast();
             var handler = TelemetryUpdated;
             if (handler == null) return;
 
-            SystemTelemetry telem = _reusableTelemetry;
-            telem.CpuUsagePercent = cpuUsage;
-            telem.CpuName = _systemTweaks.GetCpuName();
-            telem.GpuName = _systemTweaks.GetGpuName();
+            var t = _reusableTelemetry;
+            t.CpuUsagePercent = cpu; t.CpuName = _systemTweaks.GetCpuName(); t.GpuName = _systemTweaks.GetGpuName();
+            double tot, free, used, pct;
+            _memoryService.GetMemoryMetrics(out tot, out free, out used, out pct);
+            if (!_hasRamSample) { _smoothedRamUsedGb = used; _smoothedRamPercent = pct; _hasRamSample = true; }
+            else { double a = Math.Abs(pct - _smoothedRamPercent) >= 5.0 ? 0.65 : 0.35; _smoothedRamUsedGb = _smoothedRamUsedGb * (1 - a) + used * a; _smoothedRamPercent = _smoothedRamPercent * (1 - a) + pct * a; }
 
-            double rawTotalGb, rawFreeGb, rawUsedGb, rawUsedPct;
-            _memoryService.GetMemoryMetrics(out rawTotalGb, out rawFreeGb, out rawUsedGb, out rawUsedPct);
-            if (!_hasRamSample)
-            {
-                _smoothedRamUsedGb = rawUsedGb;
-                _smoothedRamPercent = rawUsedPct;
-                _hasRamSample = true;
-            }
-            else
-            {
-                double ramAlpha = Math.Abs(rawUsedPct - _smoothedRamPercent) >= 5.0 ? 0.65 : 0.35;
-                _smoothedRamUsedGb = (_smoothedRamUsedGb * (1.0 - ramAlpha)) + (rawUsedGb * ramAlpha);
-                _smoothedRamPercent = (_smoothedRamPercent * (1.0 - ramAlpha)) + (rawUsedPct * ramAlpha);
-            }
+            double dispUsed = Math.Min(tot, Math.Round(_smoothedRamUsedGb, 1));
+            t.TotalRamGb = tot; t.UsedRamGb = dispUsed; t.FreeRamGb = Math.Round(Math.Max(0.0, tot - dispUsed), 1);
+            t.RamUsagePercent = Math.Round(_smoothedRamPercent, 0);
+            t.CurrentTimerResolutionMs = _timerEngine.GetCurrentResolutionMs();
 
-            double displayUsedGb = Math.Min(rawTotalGb, Math.Round(_smoothedRamUsedGb, 1));
-            telem.TotalRamGb = rawTotalGb;
-            telem.UsedRamGb = displayUsedGb;
-            telem.FreeRamGb = Math.Round(Math.Max(0.0, rawTotalGb - displayUsedGb), 1);
-            telem.RamUsagePercent = Math.Round(_smoothedRamPercent, 0);
-            telem.CurrentTimerResolutionMs = _timerEngine.GetCurrentResolutionMs();
-
-            _telemetryTickCount++;
-            if (_cachedPowerPlan == null || _telemetryTickCount % 6 == 0)
+            if (_cachedPowerPlan == null || (++_telemetryTickCount) % 6 == 0)
             {
                 _cachedPowerPlan = _powerService.GetActiveSchemeName();
                 _cachedHags = _systemTweaks.GetHagsStatus().IndexOf("Active", StringComparison.OrdinalIgnoreCase) >= 0;
                 _cachedGameMode = _systemTweaks.IsWindowsGameModeEnabled();
                 _cachedGameDvr = _systemTweaks.IsGameDvrDisabled();
             }
-            telem.ActivePowerPlanName = _cachedPowerPlan;
-            telem.IsHagsActive = _cachedHags;
-            telem.IsGameModeActive = _cachedGameMode;
-            telem.IsGameDvrDisabled = _cachedGameDvr;
+            t.ActivePowerPlanName = _cachedPowerPlan; t.IsHagsActive = _cachedHags; t.IsGameModeActive = _cachedGameMode; t.IsGameDvrDisabled = _cachedGameDvr;
 
-            GameProfile activeProfile;
-            bool isPreArmed;
-            lock (_stateLock) { activeProfile = _activeProfile; isPreArmed = (_activeProfile != null && _activeProcess == null); }
-
-            telem.ActiveGameName = activeProfile != null ? (isPreArmed ? (activeProfile.Name + " (Pre-Armed)") : activeProfile.Name) : "None (Monitoring Active)";
-            telem.IsGameRunning = (activeProfile != null);
-            handler(telem);
+            GameProfile ap; bool preArmed;
+            lock (_stateLock) { ap = _activeProfile; preArmed = _activeProfile != null && _activeProcess == null; }
+            t.ActiveGameName = ap != null ? (preArmed ? (ap.Name + " (Pre-Armed)") : ap.Name) : "None (Monitoring Active)";
+            t.IsGameRunning = ap != null;
+            handler(t);
         }
 
         public void TriggerTelemetryRefresh() { _cachedPowerPlan = null; CollectTelemetry(); }
@@ -363,34 +246,22 @@ namespace ZenithOptimizer.Services
         {
             try
             {
-                System.Runtime.InteropServices.ComTypes.FILETIME idleTime, kernelTime, userTime;
-                if (GetSystemTimes(out idleTime, out kernelTime, out userTime))
+                System.Runtime.InteropServices.ComTypes.FILETIME idleFt, kernFt, userFt;
+                if (GetSystemTimes(out idleFt, out kernFt, out userFt))
                 {
-                    long idle = FileTimeToLong(idleTime);
-                    long total = FileTimeToLong(kernelTime) + FileTimeToLong(userTime);
-                    if (_prevTotalTime != 0)
+                    long idle = ((long)idleFt.dwHighDateTime << 32) | (uint)idleFt.dwLowDateTime;
+                    long total = (((long)kernFt.dwHighDateTime << 32) | (uint)kernFt.dwLowDateTime) + (((long)userFt.dwHighDateTime << 32) | (uint)userFt.dwLowDateTime);
+                    if (_prevTotalTime != 0 && total > _prevTotalTime)
                     {
-                        long totalDiff = total - _prevTotalTime;
-                        long idleDiff = idle - _prevIdleTime;
-                        if (totalDiff > 0)
-                        {
-                            double rawUsage = Math.Max(0.0, Math.Min(100.0, (double)(totalDiff - idleDiff) * 100.0 / totalDiff));
-                            if (!_hasCpuSample) { _smoothedCpuUsage = rawUsage; _hasCpuSample = true; }
-                            else _smoothedCpuUsage = (_smoothedCpuUsage * 0.65) + (rawUsage * 0.35);
-                            _cachedCpuUsage = Math.Round(_smoothedCpuUsage, 1);
-                        }
+                        double raw = Math.Max(0.0, Math.Min(100.0, (double)((total - _prevTotalTime) - (idle - _prevIdleTime)) * 100.0 / (total - _prevTotalTime)));
+                        _smoothedCpuUsage = _hasCpuSample ? (_smoothedCpuUsage * 0.65 + raw * 0.35) : raw;
+                        _hasCpuSample = true; _cachedCpuUsage = Math.Round(_smoothedCpuUsage, 1);
                     }
-                    _prevIdleTime = idle;
-                    _prevTotalTime = total;
+                    _prevIdleTime = idle; _prevTotalTime = total;
                 }
             }
-            catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Telemetry] GetCpuUsageFast error: " + ex.Message); }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); }
             return _cachedCpuUsage;
-        }
-
-        private static long FileTimeToLong(System.Runtime.InteropServices.ComTypes.FILETIME ft)
-        {
-            return ((long)ft.dwHighDateTime << 32) | (uint)ft.dwLowDateTime;
         }
     }
 }

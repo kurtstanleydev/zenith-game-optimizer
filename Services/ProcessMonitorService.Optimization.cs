@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading.Tasks;
 using ZenithOptimizer.Models;
 
 namespace ZenithOptimizer.Services
@@ -28,36 +29,38 @@ namespace ZenithOptimizer.Services
             if (_activeProcess != null)
             {
                 try { _activeProcess.Dispose(); }
-                catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Optimization] Dispose proc: " + ex.Message); }
+                catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Opt] Dispose: " + ex.Message); }
                 _activeProcess = null;
             }
-            if (_activeProcessId > 0)
-            {
-                _priorityEngine.CleanupProcessState(_activeProcessId);
-                _activeProcessId = 0;
-            }
+            if (_activeProcessId > 0) { _priorityEngine.CleanupProcessState(_activeProcessId); _activeProcessId = 0; }
         }
 
         private void EngageActiveSubsystems(int activePid, bool runAutoPurge = true)
         {
-            string mmcssMsg;
+            // Fast path: 0.500ms kernel timer synchronously (<0.2ms)
             if (_settings.EnableHighPrecisionTimer) _timerEngine.EnableHighResolution();
-            if (_settings.EnablePowerPlanSwitching) _powerService.SetHighPerformanceScheme();
-            if (_settings.EnableAudioStabilization) _systemTweaks.StabilizeAudioEngine();
-            if (_settings.EnableGpuPriority) _systemTweaks.SetMmcssGamingPriority(true, out mmcssMsg);
-            if (runAutoPurge && _settings.EnableAutoStandbyPurge)
+
+            // I/O & registry subsystems asynchronously so game-launch engagement is non-blocking
+            Task.Run(() =>
             {
-                uint excludePid = activePid > 0 ? (uint)activePid : 0u;
-                System.Threading.Tasks.Task.Run(() => _memoryService.PurgeSafeBackgroundMemory(excludePid));
-            }
+                try
+                {
+                    string mmcssMsg;
+                    if (_settings.EnablePowerPlanSwitching) _powerService.SetHighPerformanceScheme();
+                    if (_settings.EnableAudioStabilization) _systemTweaks.StabilizeAudioEngine();
+                    if (_settings.EnableGpuPriority) _systemTweaks.SetMmcssGamingPriority(true, out mmcssMsg);
+                    if (runAutoPurge && _settings.EnableAutoStandbyPurge)
+                        _memoryService.PurgeSafeBackgroundMemory(activePid > 0 ? (uint)activePid : 0u);
+                }
+                catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Opt] Async subsystems: " + ex.Message); }
+            });
         }
 
         private void HandleGameStarted(GameProfile profile, Process process)
         {
             if (profile == null || process == null) return;
             int pid = 0;
-            try { pid = process.Id; }
-            catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Optimization] PID: " + ex.Message); }
+            try { pid = process.Id; } catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Opt] PID: " + ex.Message); }
 
             string preArmedId;
             lock (_stateLock)
@@ -74,50 +77,55 @@ namespace ZenithOptimizer.Services
                 _preArmedOptimizedProfileId = null;
             }
 
-            EngageActiveSubsystems(pid);
-            LogPerformanceConflictsOnce(profile);
+            // 1. Instant critical-path boost (<0.5ms): 0.5ms timer + High Priority + EcoQoS OFF + MemoryPriority NORMAL
+            if (_settings.EnableHighPrecisionTimer) _timerEngine.EnableHighResolution();
             _priorityEngine.OptimizeGameProcess(process, _settings.EnablePCoreAffinity && profile.EnablePCoreAffinity, _settings.EnableHighPriority && profile.EnableHighPriority);
-            if (_settings.EnableBackgroundThrottling) _priorityEngine.ThrottleBackgroundApps(true);
+            EngageActiveSubsystems(pid);
 
             string procName = "";
-            try { procName = process.ProcessName ?? ""; }
-            catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Optimization] ProcessName: " + ex.Message); }
+            try { procName = process.ProcessName ?? ""; } catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Opt] Name: " + ex.Message); }
 
-            if (profile.Id == "roblox" || procName.IndexOf("RobloxPlayer", StringComparison.OrdinalIgnoreCase) >= 0)
+            // 2. Non-blocking game-specific zero-drawback tuners + GPU routing + background throttle
+            Task.Run(() =>
             {
                 try
                 {
-                    string robloxMsg;
-                    _gameTuner.Roblox.ApplyRobloxZeroDrawbackPerformanceSuite(out robloxMsg);
-                    _gameTuner.Roblox.ElevateRobloxCpuPriority(out robloxMsg);
-                    _gameTuner.Roblox.EnforceDiscreteGpuForRoblox(out robloxMsg);
-                    _gameTuner.Roblox.DisableRobloxPowerThrottling(out robloxMsg);
-                    EmitLog("Roblox Default Zero-Drawback Performance Suite applied automatically.");
+                    LogPerformanceConflictsOnce(profile);
+                    if (_settings.EnableBackgroundThrottling) _priorityEngine.ThrottleBackgroundApps(true);
+
+                    if (!string.IsNullOrEmpty(profile.DetectedExecutablePath) &&
+                        profile.DetectedExecutablePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                        File.Exists(profile.DetectedExecutablePath))
+                    {
+                        string gpuMsg;
+                        _gameTuner.ForceDedicatedGpuForGame(profile.DetectedExecutablePath, out gpuMsg);
+                    }
+
+                    string tunerMsg;
+                    if (profile.Id == "roblox" || procName.IndexOf("RobloxPlayer", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        _gameTuner.Roblox.ApplyRobloxZeroDrawbackPerformanceSuite(out tunerMsg);
+                        _gameTuner.Roblox.ElevateRobloxCpuPriority(out tunerMsg);
+                        _gameTuner.Roblox.EnforceDiscreteGpuForRoblox(out tunerMsg);
+                        _gameTuner.Roblox.DisableRobloxPowerThrottling(out tunerMsg);
+                        EmitLog("Roblox Zero-Drawback Performance Suite engaged.");
+                    }
+                    else if ((profile.Id == "bluestacks" || procName.IndexOf("HD-Player", StringComparison.OrdinalIgnoreCase) >= 0) && preArmedId != profile.Id)
+                    {
+                        _blueStacksOptimizer.OptimizeForMobileLegends(out tunerMsg);
+                        EmitLog("BlueStacks / MLBB Zero-Drawback Suite engaged: " + tunerMsg);
+                    }
+                    else if (profile.Id == "wuwa")
+                    {
+                        _gameTuner.WutheringWaves.EnforceDiscreteGpuForWuWa(out tunerMsg);
+                        _gameTuner.WutheringWaves.DisableWuWaFullscreenOptimizations(out tunerMsg);
+                        EmitLog("Wuthering Waves ACE-safe GPU & DirectFlip applied.");
+                    }
                 }
-                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
-            }
-            else if ((profile.Id == "bluestacks" || procName.IndexOf("HD-Player", StringComparison.OrdinalIgnoreCase) >= 0) && preArmedId != profile.Id)
-            {
-                try
-                {
-                    string bsMsg;
-                    _blueStacksOptimizer.OptimizeForMobileLegends(out bsMsg);
-                    EmitLog("BlueStacks / MLBB Zero-Drawback Suite applied automatically: " + bsMsg);
-                }
-                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
-            }
-            else if (profile.Id == "wuwa")
-            {
-                try
-                {
-                    string wuwaMsg;
-                    _gameTuner.WutheringWaves.EnforceDiscreteGpuForWuWa(out wuwaMsg);
-                    _gameTuner.WutheringWaves.DisableWuWaFullscreenOptimizations(out wuwaMsg);
-                    EmitLog("Wuthering Waves ACE-safe GPU & Fullscreen Optimizations applied.");
-                }
-                catch (Exception exDiag) { Debug.WriteLine("[ProcessMonitor.Optimization] WuWa: " + exDiag.Message); }
-            }
-            EmitLog(string.Format("Optimization engaged: {0} (PID {1}). 0.5ms Timer active.", profile.Name, pid));
+                catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Opt] Game tuner async: " + ex.Message); }
+            });
+
+            EmitLog(string.Format("Optimization engaged: {0} (PID {1}). 0.5ms Timer + Priority active.", profile.Name, pid));
             var startedHandler = GameStarted;
             if (startedHandler != null) startedHandler(profile);
         }
@@ -148,11 +156,10 @@ namespace ZenithOptimizer.Services
                 if (_settings.EnableGpuPriority) _systemTweaks.SetMmcssGamingPriority(false, out mmcssMsg);
                 _timerEngine.RestoreResolution();
 
-                EmitLog(string.Format("Game exited: {0}. Cleanly restored standard system state.", exitedProfile.Name));
+                EmitLog(string.Format("Game exited: {0}. Standard system state restored.", exitedProfile.Name));
                 var exitedHandler = GameExited;
                 if (exitedHandler != null) exitedHandler(exitedProfile);
             }
-
             _memoryService.TrimSelfMemory();
         }
 
@@ -161,22 +168,24 @@ namespace ZenithOptimizer.Services
             statusMessage = "";
             if (profile == null) return false;
 
-            string dnsMsg;
-            _gameTuner.FlushDnsForOnlineMatch(out dnsMsg);
-
-            if (!string.IsNullOrEmpty(profile.DetectedExecutablePath) && profile.DetectedExecutablePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(profile.DetectedExecutablePath))
+            Task.Run(() =>
             {
-                string gpuMsg;
-                _gameTuner.ForceDedicatedGpuForGame(profile.DetectedExecutablePath, out gpuMsg);
-            }
+                string dnsMsg;
+                _gameTuner.FlushDnsForOnlineMatch(out dnsMsg);
+                if (!string.IsNullOrEmpty(profile.DetectedExecutablePath) && profile.DetectedExecutablePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(profile.DetectedExecutablePath))
+                {
+                    string gpuMsg;
+                    _gameTuner.ForceDedicatedGpuForGame(profile.DetectedExecutablePath, out gpuMsg);
+                }
+            });
 
             Process targetProcess;
             if (GameLauncherService.IsGameRunning(profile, out targetProcess))
             {
                 HandleGameStarted(profile, targetProcess);
                 try { GameLauncherService.BringWindowToForeground(targetProcess); }
-                catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Optimization] Focus: " + ex.Message); }
-                statusMessage = string.Format("{0} is active. Window focused and 0.500ms low-latency timer locked.", profile.Name);
+                catch (Exception ex) { Debug.WriteLine("[ProcessMonitor.Opt] Focus: " + ex.Message); }
+                statusMessage = string.Format("{0} is active. Window focused and 0.500ms timer locked.", profile.Name);
                 EmitLog(statusMessage);
                 return true;
             }
@@ -208,14 +217,13 @@ namespace ZenithOptimizer.Services
                 string launchMsg;
                 if (GameLauncherService.TryLaunchGame(profile, out launchMsg))
                 {
-                    statusMessage = string.Format("Pre-armed and launching {0} (0.500ms Timer, High GPU, Audio Shield engaged).", profile.Name);
-                    EmitLog(string.Format("Pre-armed system for {0}: 0.500ms Timer, High GPU, Audio Shield.", profile.Name));
+                    statusMessage = string.Format("Pre-armed and launching {0} (0.500ms Timer, High GPU, Audio Shield).", profile.Name);
+                    EmitLog(statusMessage);
                     EmitLog(launchMsg);
                     return true;
                 }
-
                 HandleGameExited(profile);
-                statusMessage = string.Format("{0} could not be launched ({1}). System returned to idle.", profile.Name, launchMsg);
+                statusMessage = string.Format("{0} could not be launched ({1}).", profile.Name, launchMsg);
                 EmitLog(launchMsg);
                 return false;
             }
@@ -225,27 +233,18 @@ namespace ZenithOptimizer.Services
             return true;
         }
 
-        public void ForceOptimizeGame(GameProfile profile)
-        {
-            string statusMsg;
-            ForceOptimizeGame(profile, true, out statusMsg);
-        }
+        public void ForceOptimizeGame(GameProfile profile) { string m; ForceOptimizeGame(profile, true, out m); }
 
         public bool EngageManualBoost(out long freedBytes, out string statusMessage)
         {
             EngageActiveSubsystems(0, false);
             freedBytes = _memoryService.PurgeSafeBackgroundMemory();
-
-            lock (_stateLock)
-            {
-                _isManualBoostActive = true;
-                _cachedPowerPlan = null;
-            }
+            lock (_stateLock) { _isManualBoostActive = true; _cachedPowerPlan = null; }
 
             double mb = Math.Round((double)freedBytes / (1024 * 1024), 1);
             statusMessage = mb > 0
-                ? string.Format("Manual boost active: 0.500ms timer, High Performance power, Audio Shield ({0:0.0} MB idle RAM trimmed).", mb)
-                : "Manual boost active: 0.500ms timer, High Performance power, Audio Shield (memory already optimal).";
+                ? string.Format("Manual boost active: 0.500ms timer, High Performance power, Audio Shield ({0:0.0} MB RAM trimmed).", mb)
+                : "Manual boost active: 0.500ms timer, High Performance power, Audio Shield.";
             EmitLog(statusMessage);
             return true;
         }
@@ -268,7 +267,7 @@ namespace ZenithOptimizer.Services
                 _priorityEngine.ThrottleBackgroundApps(false);
                 if (_settings.EnableGpuPriority) _systemTweaks.SetMmcssGamingPriority(false, out mmcssMsg);
                 _memoryService.TrimSelfMemory();
-                statusMessage = "Manual boost disengaged. Standard timer resolution and power scheme restored.";
+                statusMessage = "Manual boost disengaged. Standard timer and power scheme restored.";
             }
             else statusMessage = "Manual boost flag cleared (active game optimization remains engaged).";
 
@@ -285,11 +284,8 @@ namespace ZenithOptimizer.Services
                 if (_activeProfile != null && _activeProcess == null) preArmed = _activeProfile;
                 _cachedPowerPlan = null;
             }
-
             if (preArmed != null) { HandleGameExited(preArmed); return; }
-
-            string msg;
-            DisengageManualBoost(out msg);
+            string msg; DisengageManualBoost(out msg);
         }
 
         public int LoadSavedCustomProfiles()
@@ -306,20 +302,17 @@ namespace ZenithOptimizer.Services
         public GameProfile AddAndPersistCustomProfile(string name, string processName, string category, string executablePath = null)
         {
             if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(processName)) return null;
-
             GameProfile profile;
             lock (_stateLock)
             {
                 profile = _settings.AddOrUpdateCustomProfile(_profiles, name, processName, category, executablePath);
                 System.Threading.Interlocked.Increment(ref _profilesVersion);
             }
-
             if (!string.IsNullOrEmpty(executablePath) && File.Exists(executablePath))
             {
                 try { profile.IconImage = GameLauncherService.ExtractGameIcon(executablePath); }
-                catch (Exception exDiag) { Debug.WriteLine(exDiag.Message); }
+                catch (Exception ex) { Debug.WriteLine(ex.Message); }
             }
-
             _settings.Save();
             GameLauncherService.InvalidateScanCache();
             EmitLog("Added custom profile: " + profile.Name + " (" + profile.PrimaryProcessName + ".exe)");
@@ -329,7 +322,6 @@ namespace ZenithOptimizer.Services
         public bool RemoveCustomProfile(string profileId)
         {
             if (string.IsNullOrEmpty(profileId)) return false;
-
             GameProfile target;
             bool wasActive;
             lock (_stateLock)
@@ -338,16 +330,13 @@ namespace ZenithOptimizer.Services
                 if (target == null) return false;
                 wasActive = ReferenceEquals(_activeProfile, target);
             }
-
             if (wasActive) HandleGameExited(target);
-
             lock (_stateLock)
             {
                 _profiles.Remove(target);
                 _settings.RemoveCustomGameReferences(target.Id);
                 System.Threading.Interlocked.Increment(ref _profilesVersion);
             }
-
             _settings.Save();
             GameLauncherService.InvalidateScanCache();
             EmitLog("Removed custom profile: " + target.Name);
@@ -368,7 +357,6 @@ namespace ZenithOptimizer.Services
                     _loggedSessionConflict = false;
                     _cachedPowerPlan = null;
                 }
-
                 _timerEngine.RestoreResolution();
                 _powerService.RestoreOriginalScheme();
                 _priorityEngine.ThrottleBackgroundApps(false);
@@ -378,21 +366,15 @@ namespace ZenithOptimizer.Services
                 _systemTweaks.SetGameDvrDisabled(false, out dvrMsg);
                 _systemTweaks.SetMmcssGamingPriority(false, out mmcssMsg);
                 _settings.DisableGameDVR = false;
-
                 if (_settings.EnableLaptopThermalGuard || _powerService.IsLaptopThermalGuardActive())
                     _powerService.RestoreLaptopThermalGuard(out coolerMsg);
                 _settings.EnableLaptopThermalGuard = false;
                 _settings.Save();
-
                 EmitLog("All settings reverted to standard Windows defaults.");
             }
             catch (Exception ex) { EmitLog("Error during default restoration: " + ex.Message); }
         }
 
-        private void EmitLog(string msg)
-        {
-            var handler = LogMessage;
-            if (handler != null) handler(msg);
-        }
+        private void EmitLog(string msg) { var h = LogMessage; if (h != null) h(msg); }
     }
 }
