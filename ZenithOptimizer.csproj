@@ -98,10 +98,6 @@
       <DependentUpon>MainWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
-    <Compile Include="UI\MainWindow.GameTools.Competitive.cs">
-      <DependentUpon>MainWindow.xaml</DependentUpon>
-      <SubType>Code</SubType>
-    </Compile>
     <Compile Include="UI\MainWindow.Tray.cs">
       <DependentUpon>MainWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
@@ -130,7 +126,6 @@
     <Compile Include="Services\Sniper\SniperHotkeyHandler.cs" />
     <Compile Include="Services\Sniper\SniperWorkerEngine.cs" />
     <Compile Include="UI\FpsMeterOverlay.cs" />
-    <Compile Include="UI\FpsMeterOverlay.Window.cs" />
     <Compile Include="Models\GameProfile.cs" />
     <Compile Include="Models\SystemTelemetry.cs" />
     <Compile Include="Models\OptimizationSettings.cs" />
@@ -146,16 +141,13 @@
     <Compile Include="Services\Tuners\TunerHelper.cs" />
     <Compile Include="Services\Tuners\ProcessTunerHelper.cs" />
     <Compile Include="Services\Tuners\RobloxTuner.cs" />
-    <Compile Include="Services\Tuners\RobloxTuner.Legacy.cs" />
     <Compile Include="Services\Tuners\BlueStacksTuner.cs" />
     <Compile Include="Services\Tuners\LeagueTuner.cs" />
     <Compile Include="Services\Tuners\ValorantTuner.cs" />
     <Compile Include="Services\Tuners\TekkenTuner.cs" />
     <Compile Include="Services\Tuners\OtherGamesTuner.cs" />
-    <Compile Include="Services\Tuners\OtherGamesTuner.Cs2.cs" />
     <Compile Include="Services\Tuners\WutheringWavesTuner.cs" />
     <Compile Include="Services\Tuners\GameSpecificTunerService.cs" />
-    <Compile Include="Services\Tuners\GameSpecificTunerService.Games.cs" />
     <Compile Include="Services\ProcessMonitorService.cs" />
     <Compile Include="Services\ProcessMonitorService.Telemetry.cs" />
     <Compile Include="Services\ProcessMonitorService.Optimization.cs" />

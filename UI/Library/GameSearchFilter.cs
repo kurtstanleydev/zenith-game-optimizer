@@ -9,6 +9,7 @@ namespace ZenithOptimizer.UI.Library
     {
         private static bool MatchesQuery(GameProfile p, string query)
         {
+            if (p.Id != null && p.Id.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             if (p.Name != null && p.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             if (p.PrimaryProcessName != null && p.PrimaryProcessName.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             if (p.Category != null && p.Category.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) return true;

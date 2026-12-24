@@ -15,107 +15,51 @@ namespace ZenithOptimizer
         private GameDragDropManager _gameDragDropManager;
         private string _lastProfilesRenderSignature;
 
-        private GameDragDropManager DragDropManager
-        {
-            get
-            {
-                if (_gameDragDropManager == null)
-                {
-                    _gameDragDropManager = new GameDragDropManager(ReorderCustomGames);
-                }
-                return _gameDragDropManager;
-            }
-        }
+        private GameDragDropManager DragDropManager { get { return _gameDragDropManager ?? (_gameDragDropManager = new GameDragDropManager(ReorderCustomGames)); } }
 
         private void PopulateGameProfiles()
         {
             if (PnlGameProfilesList == null || _monitorService == null) return;
+            var favs = _monitorService.Settings.FavoriteGameIds;
+            HashSet<string> favSet = (favs != null && favs.Count > 0) ? new HashSet<string>(favs) : null;
+            foreach (var p in _monitorService.Profiles) p.IsFavorite = favSet != null && favSet.Contains(p.Id);
 
-            var favsList = _monitorService.Settings.FavoriteGameIds;
-            HashSet<string> favSet = (favsList != null && favsList.Count > 0) ? new HashSet<string>(favsList) : null;
-            foreach (var p in _monitorService.Profiles)
-            {
-                p.IsFavorite = favSet != null && favSet.Contains(p.Id);
-            }
-
-            string searchQuery = (TxtSearchGames != null && !string.IsNullOrWhiteSpace(TxtSearchGames.Text))
-                ? TxtSearchGames.Text.Trim()
-                : null;
-
-            int totalInstalledCount;
-            var profilesList = GameSearchFilter.FilterProfiles(_monitorService.Profiles, searchQuery, out totalInstalledCount);
-
+            string query = (TxtSearchGames != null && !string.IsNullOrWhiteSpace(TxtSearchGames.Text)) ? TxtSearchGames.Text.Trim() : null;
+            int totalInstalled;
+            var list = GameSearchFilter.FilterProfiles(_monitorService.Profiles, query, out totalInstalled);
             string sortMode = _monitorService.Settings.GameSortMode ?? "Custom";
-            GameSearchFilter.SortProfiles(profilesList, sortMode, _monitorService.Settings.CustomGameOrder);
+            GameSearchFilter.SortProfiles(list, sortMode, _monitorService.Settings.CustomGameOrder);
 
-            if (TxtGamesCountBadge != null)
-            {
-                SetTextIfChanged(TxtGamesCountBadge, GameSearchFilter.FormatCountBadge(profilesList.Count, totalInstalledCount, !string.IsNullOrEmpty(searchQuery)));
-            }
-            if (TxtNavGamesCount != null)
-            {
-                SetTextIfChanged(TxtNavGamesCount, totalInstalledCount.ToString());
-            }
+            SetTextIfChanged(TxtGamesCountBadge, GameSearchFilter.FormatCountBadge(list.Count, totalInstalled, !string.IsNullOrEmpty(query)));
+            SetTextIfChanged(TxtNavGamesCount, totalInstalled.ToString());
 
             string viewMode = _monitorService.Settings.GameViewMode ?? "Cards";
             UpdateViewSwitcherVisuals(viewMode);
             UpdateSortComboVisuals(sortMode);
 
-            string sig = GameSearchFilter.ComputeRenderSignature(profilesList, viewMode, sortMode, searchQuery, _isDarkMode);
-            if (string.Equals(_lastProfilesRenderSignature, sig, StringComparison.Ordinal) && PnlGameProfilesList.Children.Count > 0)
-            {
-                return;
-            }
+            string sig = GameSearchFilter.ComputeRenderSignature(list, viewMode, sortMode, query, _isDarkMode);
+            if (string.Equals(_lastProfilesRenderSignature, sig, StringComparison.Ordinal) && PnlGameProfilesList.Children.Count > 0) return;
             _lastProfilesRenderSignature = sig;
 
-            // Detach dynamic overlay callback before clearing old visual trees to prevent leaks
-            if (_fpsLockStateHandler != null)
-            {
-                FpsMeterOverlay.Instance.OnLockStateChanged -= _fpsLockStateHandler;
-                _fpsLockStateHandler = null;
-            }
-
+            if (_fpsLockStateHandler != null) { FpsMeterOverlay.Instance.OnLockStateChanged -= _fpsLockStateHandler; _fpsLockStateHandler = null; }
             PnlGameProfilesList.Children.Clear();
 
-            if (profilesList.Count == 0)
+            if (list.Count == 0)
             {
-                Border emptyCard = GameCardRenderer.CreateEmptyStateCard(
-                    searchQuery,
-                    FindResource,
+                PnlGameProfilesList.Children.Add(GameCardRenderer.CreateEmptyStateCard(query, FindResource,
                     () => { if (TxtSearchGames != null) TxtSearchGames.Text = string.Empty; },
-                    () => { BtnDetectGames_Click(null, null); },
-                    () => { BtnAddCustomGame_Click(null, null); });
-                PnlGameProfilesList.Children.Add(emptyCard);
+                    () => BtnDetectGames_Click(null, null), () => BtnAddCustomGame_Click(null, null)));
                 return;
             }
 
-            if (viewMode == "List" || viewMode == "Deck")
-            {
-                PnlGameProfilesList.Children.Add(GameMetricsDeckRenderer.CreateMetricsMatrixHeader(FindResource));
-            }
+            bool deck = viewMode == "List" || viewMode == "Deck";
+            if (deck) PnlGameProfilesList.Children.Add(GameMetricsDeckRenderer.CreateMetricsMatrixHeader(FindResource));
 
-            foreach (var profile in profilesList)
+            foreach (var profile in list)
             {
-                Border item = (viewMode == "List" || viewMode == "Deck")
-                    ? GameMetricsDeckRenderer.CreateGameProfileMetricsRow(
-                        profile,
-                        FindResource,
-                        AnimateHeroSpotlight,
-                        ToggleGameFavorite,
-                        HandleGameBoost,
-                        BuildGameSpecificToolsPanel,
-                        (el, p) => DragDropManager.Attach(el, p),
-                        RemoveCustomGame)
-                    : GameCardRenderer.CreateGameProfileCard(
-                        profile,
-                        FindResource,
-                        AnimateHeroSpotlight,
-                        ToggleGameFavorite,
-                        HandleGameBoost,
-                        BuildGameSpecificToolsPanel,
-                        (el, p) => DragDropManager.Attach(el, p),
-                        RemoveCustomGame);
-                PnlGameProfilesList.Children.Add(item);
+                PnlGameProfilesList.Children.Add(deck
+                    ? GameMetricsDeckRenderer.CreateGameProfileMetricsRow(profile, FindResource, AnimateHeroSpotlight, ToggleGameFavorite, HandleGameBoost, BuildGameSpecificToolsPanel, (el, p) => DragDropManager.Attach(el, p), RemoveCustomGame)
+                    : GameCardRenderer.CreateGameProfileCard(profile, FindResource, AnimateHeroSpotlight, ToggleGameFavorite, HandleGameBoost, BuildGameSpecificToolsPanel, (el, p) => DragDropManager.Attach(el, p), RemoveCustomGame));
             }
         }
 
@@ -134,9 +78,8 @@ namespace ZenithOptimizer
             if (TxtFooterStatus != null) TxtFooterStatus.Text = statusMsg;
             if (DashHeroTitle != null) DashHeroTitle.Text = p.Name + (launched ? " (Active & Optimized)" : " (Pre-Armed)");
             if (DashHeroDesc != null) DashHeroDesc.Text = statusMsg;
-
-            ShowNotificationBanner(launched ? string.Format("{0} Active & Optimized", p.Name) : string.Format("{0} Pre-Armed for Low Latency", p.Name), "emerald");
-            UpdateEnginePulseBadge(launched ? "Boosted (" + p.Name + ")" : "Pre-Armed (" + p.Name + ")", Color.FromRgb(16, 185, 129));
+            ShowNotificationBanner(launched ? (p.Name + " Active & Optimized") : (p.Name + " Pre-Armed for Low Latency"), "emerald");
+            UpdateEnginePulseBadge((launched ? "Boosted (" : "Pre-Armed (") + p.Name + ")", Color.FromRgb(16, 185, 129));
             AnimateHeroText();
         }
 
@@ -150,12 +93,9 @@ namespace ZenithOptimizer
 
         private void AnimateHeroText()
         {
-            var fadeAnim = new DoubleAnimation(0.4, 1.0, new Duration(TimeSpan.FromMilliseconds(200)))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            if (DashHeroTitle != null) DashHeroTitle.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
-            if (DashHeroDesc != null) DashHeroDesc.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
+            var fade = new DoubleAnimation(0.4, 1.0, new Duration(TimeSpan.FromMilliseconds(200))) { EasingFunction = SharedEaseOut };
+            if (DashHeroTitle != null) DashHeroTitle.BeginAnimation(UIElement.OpacityProperty, fade);
+            if (DashHeroDesc != null) DashHeroDesc.BeginAnimation(UIElement.OpacityProperty, fade);
         }
 
         private void ReorderCustomGames(string sourceId, string targetId)
@@ -165,7 +105,7 @@ namespace ZenithOptimizer
             if (GameDragDropManager.Reorder(_monitorService.Settings, _monitorService.Profiles, sourceId, targetId, out movedName))
             {
                 PopulateGameProfiles();
-                ShowNotificationBanner(string.Format("Reordered: {0}", movedName), "emerald");
+                ShowNotificationBanner("Reordered: " + movedName, "emerald");
             }
         }
 
@@ -173,24 +113,9 @@ namespace ZenithOptimizer
         {
             if (profile == null || _monitorService == null || _monitorService.Settings == null) return;
             profile.IsFavorite = !profile.IsFavorite;
-
-            if (_monitorService.Settings.FavoriteGameIds == null)
-            {
-                _monitorService.Settings.FavoriteGameIds = new List<string>();
-            }
-
-            if (profile.IsFavorite)
-            {
-                if (!_monitorService.Settings.FavoriteGameIds.Contains(profile.Id))
-                {
-                    _monitorService.Settings.FavoriteGameIds.Add(profile.Id);
-                }
-            }
-            else
-            {
-                _monitorService.Settings.FavoriteGameIds.Remove(profile.Id);
-            }
-
+            var favs = _monitorService.Settings.FavoriteGameIds ?? (_monitorService.Settings.FavoriteGameIds = new List<string>());
+            if (profile.IsFavorite) { if (!favs.Contains(profile.Id)) favs.Add(profile.Id); }
+            else favs.Remove(profile.Id);
             _monitorService.Settings.Save();
             PopulateGameProfiles();
         }
