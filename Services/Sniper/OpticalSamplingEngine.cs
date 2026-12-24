@@ -5,181 +5,96 @@ using System.Text;
 
 namespace ZenithOptimizer.Services.Sniper
 {
-    /// <summary>
-    /// 3-tier GDI/DWM optical screen sampling engine.
-    /// Safely handles Windows 11 DirectX 11 DirectFlip, DWM overlays, and desktop composition.
-    /// </summary>
     public static class OpticalSamplingEngine
     {
-        [StructLayout(LayoutKind.Sequential)]
-        public struct POINT
-        {
-            public int X;
-            public int Y;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct RECT
-        {
-            public int Left;
-            public int Top;
-            public int Right;
-            public int Bottom;
-        }
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetForegroundWindow();
-
-        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
-        private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
-
-        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
-        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
-
-        [DllImport("user32.dll")]
-        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetDC(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
-
-        [DllImport("gdi32.dll")]
-        private static extern uint GetPixel(IntPtr hdc, int nXPos, int nYPos);
-
-        [DllImport("gdi32.dll")]
-        private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
-
-        [DllImport("gdi32.dll")]
-        private static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int nWidth, int nHeight);
-
-        [DllImport("gdi32.dll")]
-        private static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
-
-        [DllImport("gdi32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool DeleteObject(IntPtr hObject);
-
-        [DllImport("gdi32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool DeleteDC(IntPtr hdc);
-
-        [DllImport("gdi32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool BitBlt(IntPtr hdc, int nXDest, int nYDest, int nWidth, int nHeight, IntPtr hdcSrc, int nXSrc, int nYSrc, uint dwRop);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool IsWindowVisible(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool IsIconic(IntPtr hWnd);
-
+        [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)] private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+        [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+        [DllImport("gdi32.dll")] private static extern uint GetPixel(IntPtr hdc, int nXPos, int nYPos);
+        [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int nWidth, int nHeight);
+        [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+        [DllImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DeleteObject(IntPtr hObject);
+        [DllImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DeleteDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool BitBlt(IntPtr hdc, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsIconic(IntPtr hWnd);
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)] private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+        [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool CloseHandle(IntPtr hObject);
 
-        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
-        private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
-
-        private const uint PW_RENDERFULLCONTENT = 0x00000002;
-        private const uint SRCCOPY = 0x00CC0020;
+        private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000, PW_RENDERFULLCONTENT = 0x2, SRCCOPY = 0x00CC0020;
+        private static IntPtr _cachedRobloxHwnd = IntPtr.Zero;
+        private static int _lastEnumTick;
+        private static bool _hasEnumCache;
 
         public static IntPtr FindRobloxClientHwnd()
         {
             IntPtr fg = GetForegroundWindow();
-            if (fg != IntPtr.Zero && IsRobloxClientWindow(fg))
+            if (fg != IntPtr.Zero && IsRobloxClientWindow(fg)) { _cachedRobloxHwnd = fg; _lastEnumTick = Environment.TickCount; _hasEnumCache = true; return fg; }
+            IntPtr found = FindWindow("WINDOWSCLIENT", null);
+            if (found != IntPtr.Zero && IsRobloxClientWindow(found)) { _cachedRobloxHwnd = found; _lastEnumTick = Environment.TickCount; _hasEnumCache = true; return found; }
+            if (_hasEnumCache && unchecked((uint)(Environment.TickCount - _lastEnumTick)) < 500u)
             {
-                return fg;
+                if (_cachedRobloxHwnd == IntPtr.Zero) return IntPtr.Zero;
+                if (IsWindowVisible(_cachedRobloxHwnd) && !IsIconic(_cachedRobloxHwnd)) return _cachedRobloxHwnd;
             }
 
-            IntPtr found = FindWindow("WINDOWSCLIENT", null);
-            if (found != IntPtr.Zero && IsRobloxClientWindow(found)) return found;
-
-            IntPtr bestHwnd = IntPtr.Zero;
-            long bestArea = 0;
+            IntPtr best = IntPtr.Zero; long bestArea = 0;
             try
             {
                 EnumWindows((h, lp) =>
                 {
-                    if (IsRobloxClientWindow(h))
-                    {
-                        RECT rc;
-                        if (GetClientRect(h, out rc))
-                        {
-                            long area = (long)rc.Right * rc.Bottom;
-                            if (area > bestArea)
-                            {
-                                bestArea = area;
-                                bestHwnd = h;
-                            }
-                        }
-                    }
+                    RECT rc;
+                    if (IsRobloxClientWindow(h) && GetClientRect(h, out rc)) { long a = (long)rc.Right * rc.Bottom; if (a > bestArea) { bestArea = a; best = h; } }
                     return true;
                 }, IntPtr.Zero);
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); }
+            _cachedRobloxHwnd = best; _lastEnumTick = Environment.TickCount; _hasEnumCache = true;
+            return best;
+        }
 
-            return bestHwnd;
+        private static string GetProcessImageNameFast(uint pid)
+        {
+            IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (hProc == IntPtr.Zero) return null;
+            try
+            {
+                var sb = new StringBuilder(512); uint sz = (uint)sb.Capacity;
+                return (QueryFullProcessImageName(hProc, 0, sb, ref sz) && sz > 0) ? sb.ToString() : null;
+            }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); return null; }
+            finally { CloseHandle(hProc); }
         }
 
         public static bool IsRobloxClientWindow(IntPtr hWnd)
         {
-            if (hWnd == IntPtr.Zero || !IsWindowVisible(hWnd) || IsIconic(hWnd)) return false;
-
             RECT rc;
-            if (!GetClientRect(hWnd, out rc)) return false;
-            if (rc.Right < 320 || rc.Bottom < 240) return false;
+            if (hWnd == IntPtr.Zero || !IsWindowVisible(hWnd) || IsIconic(hWnd) || !GetClientRect(hWnd, out rc) || rc.Right < 320 || rc.Bottom < 240) return false;
+            var sb = new StringBuilder(256);
+            GetClassName(hWnd, sb, 256);
+            if (sb.ToString().IndexOf("WINDOWSCLIENT", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            sb.Clear(); GetWindowText(hWnd, sb, 256);
+            if (sb.ToString().IndexOf("Roblox", StringComparison.OrdinalIgnoreCase) >= 0) return true;
 
-            StringBuilder sbClass = new StringBuilder(256);
-            GetClassName(hWnd, sbClass, 256);
-            string clsName = sbClass.ToString();
-            if (clsName.IndexOf("WINDOWSCLIENT", StringComparison.OrdinalIgnoreCase) >= 0)
-                return true;
-
-            StringBuilder sbTitle = new StringBuilder(256);
-            GetWindowText(hWnd, sbTitle, 256);
-            string title = sbTitle.ToString();
-            if (title.IndexOf("Roblox", StringComparison.OrdinalIgnoreCase) >= 0)
-                return true;
-
-            uint pid;
-            GetWindowThreadProcessId(hWnd, out pid);
-            if (pid != 0)
-            {
-                try
-                {
-                    string pName = Process.GetProcessById((int)pid).ProcessName;
-                    if (pName.IndexOf("RobloxPlayer", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                        pName.IndexOf("Crash", StringComparison.OrdinalIgnoreCase) < 0 &&
-                        pName.IndexOf("Installer", StringComparison.OrdinalIgnoreCase) < 0)
-                    {
-                        return true;
-                    }
-                }
-                catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
-            }
-            return false;
+            uint pid; GetWindowThreadProcessId(hWnd, out pid);
+            if (pid == 0) return false;
+            string pName = GetProcessImageNameFast(pid);
+            return !string.IsNullOrEmpty(pName) && pName.IndexOf("RobloxPlayer", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                   pName.IndexOf("Crash", StringComparison.OrdinalIgnoreCase) < 0 && pName.IndexOf("Installer", StringComparison.OrdinalIgnoreCase) < 0;
         }
 
         public static uint SamplePixelWithFallback(int screenX, int screenY, out string captureSource, string mode = "Auto", IntPtr rbxHwnd = default(IntPtr))
@@ -188,172 +103,96 @@ namespace ZenithOptimizer.Services.Sniper
             IntPtr robloxHwnd = rbxHwnd != IntPtr.Zero ? rbxHwnd : FindRobloxClientHwnd();
             if (string.IsNullOrEmpty(mode)) mode = "Auto";
 
-            // Tier 1: Roblox Client Window DC
-            if (mode == "Auto" || mode.Equals("RobloxWindowDc", StringComparison.OrdinalIgnoreCase))
+            if ((mode == "Auto" || mode.Equals("RobloxWindowDc", StringComparison.OrdinalIgnoreCase)) && robloxHwnd != IntPtr.Zero)
             {
-                if (robloxHwnd != IntPtr.Zero)
+                var pt = new POINT { X = screenX, Y = screenY }; RECT rc;
+                if (ScreenToClient(robloxHwnd, ref pt) && GetClientRect(robloxHwnd, out rc) && pt.X >= 0 && pt.Y >= 0 && pt.X < rc.Right && pt.Y < rc.Bottom)
                 {
-                    POINT pt = new POINT { X = screenX, Y = screenY };
-                    if (ScreenToClient(robloxHwnd, ref pt))
+                    IntPtr hdc = GetDC(robloxHwnd);
+                    if (hdc != IntPtr.Zero)
                     {
-                        RECT rc;
-                        if (GetClientRect(robloxHwnd, out rc) && pt.X >= 0 && pt.Y >= 0 && pt.X < rc.Right && pt.Y < rc.Bottom)
+                        try
                         {
-                            IntPtr hdcRoblox = GetDC(robloxHwnd);
-                            if (hdcRoblox != IntPtr.Zero)
-                            {
-                                try
-                                {
-                                    uint px = GetPixel(hdcRoblox, pt.X, pt.Y);
-                                    if (px != 0xFFFFFFFF && px != 0x00000000)
-                                    {
-                                        captureSource = "Roblox Window DC";
-                                        return px;
-                                    }
-                                    if (px != 0xFFFFFFFF && mode.Equals("RobloxWindowDc", StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        captureSource = "Roblox Window DC (Black)";
-                                        return px;
-                                    }
-                                }
-                                finally
-                                {
-                                    ReleaseDC(robloxHwnd, hdcRoblox);
-                                }
-                            }
+                            uint px = GetPixel(hdc, pt.X, pt.Y);
+                            if (px != 0xFFFFFFFF && px != 0) { captureSource = "Roblox Window DC"; return px; }
+                            if (px != 0xFFFFFFFF && mode.Equals("RobloxWindowDc", StringComparison.OrdinalIgnoreCase)) { captureSource = "Roblox Window DC (Black)"; return px; }
                         }
+                        finally { ReleaseDC(robloxHwnd, hdc); }
                     }
                 }
             }
 
-            // Tier 2: Desktop DC
             if (mode == "Auto" || mode.Equals("DesktopDc", StringComparison.OrdinalIgnoreCase))
             {
-                IntPtr hdcScreen = GetDC(IntPtr.Zero);
-                if (hdcScreen != IntPtr.Zero)
+                IntPtr hdc = GetDC(IntPtr.Zero);
+                if (hdc != IntPtr.Zero)
                 {
                     try
                     {
-                        uint px = GetPixel(hdcScreen, screenX, screenY);
-                        if (px != 0xFFFFFFFF && px != 0x00000000)
-                        {
-                            captureSource = "Desktop DC";
-                            return px;
-                        }
-                        if (px != 0xFFFFFFFF && mode.Equals("DesktopDc", StringComparison.OrdinalIgnoreCase))
-                        {
-                            captureSource = "Desktop DC";
-                            return px;
-                        }
+                        uint px = GetPixel(hdc, screenX, screenY);
+                        if (px != 0xFFFFFFFF && (px != 0 || mode.Equals("DesktopDc", StringComparison.OrdinalIgnoreCase))) { captureSource = "Desktop DC"; return px; }
                     }
-                    finally
-                    {
-                        ReleaseDC(IntPtr.Zero, hdcScreen);
-                    }
+                    finally { ReleaseDC(IntPtr.Zero, hdc); }
                 }
             }
 
-            // Tier 3: BitBlt fallback
             if (mode == "Auto" || mode.Equals("BitBltFallback", StringComparison.OrdinalIgnoreCase))
             {
                 uint bltPx = SamplePixelBitBlt(screenX, screenY, robloxHwnd);
-                if (bltPx != 0xFFFFFFFF && bltPx != 0x00000000)
-                {
-                    captureSource = "BitBlt Fallback";
-                    return bltPx;
-                }
+                if (bltPx != 0xFFFFFFFF && bltPx != 0) { captureSource = "BitBlt Fallback"; return bltPx; }
             }
 
             captureSource = robloxHwnd != IntPtr.Zero ? "Roblox Window DC" : "Desktop DC";
-            return 0x00000000;
+            return 0u;
         }
 
         public static uint SamplePixelBitBlt(int screenX, int screenY, IntPtr rbxHwnd)
         {
-            IntPtr srcWnd = (rbxHwnd != IntPtr.Zero) ? rbxHwnd : IntPtr.Zero;
-            IntPtr srcHdc = GetDC(srcWnd);
-            if (srcHdc == IntPtr.Zero)
-            {
-                srcWnd = IntPtr.Zero;
-                srcHdc = GetDC(IntPtr.Zero);
-            }
+            IntPtr srcWnd = rbxHwnd, srcHdc = GetDC(srcWnd);
+            if (srcHdc == IntPtr.Zero) { srcWnd = IntPtr.Zero; srcHdc = GetDC(IntPtr.Zero); }
             if (srcHdc == IntPtr.Zero) return 0xFFFFFFFF;
-
-            IntPtr memDc = IntPtr.Zero;
-            IntPtr hBmp = IntPtr.Zero;
-            IntPtr oldBmp = IntPtr.Zero;
+            IntPtr memDc = IntPtr.Zero, hBmp = IntPtr.Zero, oldBmp = IntPtr.Zero;
             try
             {
-                memDc = CreateCompatibleDC(srcHdc);
-                if (memDc == IntPtr.Zero) return 0xFFFFFFFF;
-                hBmp = CreateCompatibleBitmap(srcHdc, 1, 1);
-                if (hBmp == IntPtr.Zero) return 0xFFFFFFFF;
+                if ((memDc = CreateCompatibleDC(srcHdc)) == IntPtr.Zero || (hBmp = CreateCompatibleBitmap(srcHdc, 1, 1)) == IntPtr.Zero) return 0xFFFFFFFF;
                 oldBmp = SelectObject(memDc, hBmp);
-
-                int srcX = screenX;
-                int srcY = screenY;
-                if (srcWnd != IntPtr.Zero)
-                {
-                    POINT pt = new POINT { X = screenX, Y = screenY };
-                    ScreenToClient(srcWnd, ref pt);
-                    srcX = pt.X;
-                    srcY = pt.Y;
-                }
-
-                if (BitBlt(memDc, 0, 0, 1, 1, srcHdc, srcX, srcY, SRCCOPY))
-                {
-                    return GetPixel(memDc, 0, 0);
-                }
+                int sx = screenX, sy = screenY;
+                if (srcWnd != IntPtr.Zero) { var pt = new POINT { X = screenX, Y = screenY }; ScreenToClient(srcWnd, ref pt); sx = pt.X; sy = pt.Y; }
+                return BitBlt(memDc, 0, 0, 1, 1, srcHdc, sx, sy, SRCCOPY) ? GetPixel(memDc, 0, 0) : 0xFFFFFFFF;
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); return 0xFFFFFFFF; }
             finally
             {
                 if (oldBmp != IntPtr.Zero) SelectObject(memDc, oldBmp);
                 if (hBmp != IntPtr.Zero) DeleteObject(hBmp);
                 if (memDc != IntPtr.Zero) DeleteDC(memDc);
-                if (srcHdc != IntPtr.Zero) ReleaseDC(srcWnd, srcHdc);
+                ReleaseDC(srcWnd, srcHdc);
             }
-            return 0xFFFFFFFF;
         }
 
         public static uint SamplePixelPrintWindow(int screenX, int screenY, IntPtr rbxHwnd)
         {
-            if (rbxHwnd == IntPtr.Zero) return 0xFFFFFFFF;
             RECT rc;
-            if (!GetClientRect(rbxHwnd, out rc) || rc.Right <= 0 || rc.Bottom <= 0) return 0xFFFFFFFF;
-
-            POINT pt = new POINT { X = screenX, Y = screenY };
-            ScreenToClient(rbxHwnd, ref pt);
+            if (rbxHwnd == IntPtr.Zero || !GetClientRect(rbxHwnd, out rc) || rc.Right <= 0 || rc.Bottom <= 0) return 0xFFFFFFFF;
+            var pt = new POINT { X = screenX, Y = screenY }; ScreenToClient(rbxHwnd, ref pt);
             if (pt.X < 0 || pt.Y < 0 || pt.X >= rc.Right || pt.Y >= rc.Bottom) return 0xFFFFFFFF;
-
             IntPtr wndDc = GetDC(rbxHwnd);
             if (wndDc == IntPtr.Zero) return 0xFFFFFFFF;
-
-            IntPtr memDc = IntPtr.Zero;
-            IntPtr hBmp = IntPtr.Zero;
-            IntPtr oldBmp = IntPtr.Zero;
+            IntPtr memDc = IntPtr.Zero, hBmp = IntPtr.Zero, oldBmp = IntPtr.Zero;
             try
             {
-                memDc = CreateCompatibleDC(wndDc);
-                if (memDc == IntPtr.Zero) return 0xFFFFFFFF;
-                hBmp = CreateCompatibleBitmap(wndDc, rc.Right, rc.Bottom);
-                if (hBmp == IntPtr.Zero) return 0xFFFFFFFF;
+                if ((memDc = CreateCompatibleDC(wndDc)) == IntPtr.Zero || (hBmp = CreateCompatibleBitmap(wndDc, rc.Right, rc.Bottom)) == IntPtr.Zero) return 0xFFFFFFFF;
                 oldBmp = SelectObject(memDc, hBmp);
-
-                if (PrintWindow(rbxHwnd, memDc, PW_RENDERFULLCONTENT))
-                {
-                    return GetPixel(memDc, pt.X, pt.Y);
-                }
+                return PrintWindow(rbxHwnd, memDc, PW_RENDERFULLCONTENT) ? GetPixel(memDc, pt.X, pt.Y) : 0xFFFFFFFF;
             }
-            catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); return 0xFFFFFFFF; }
             finally
             {
                 if (oldBmp != IntPtr.Zero) SelectObject(memDc, oldBmp);
                 if (hBmp != IntPtr.Zero) DeleteObject(hBmp);
                 if (memDc != IntPtr.Zero) DeleteDC(memDc);
-                if (wndDc != IntPtr.Zero) ReleaseDC(rbxHwnd, wndDc);
+                ReleaseDC(rbxHwnd, wndDc);
             }
-            return 0xFFFFFFFF;
         }
     }
 }

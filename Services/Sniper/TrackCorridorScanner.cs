@@ -2,23 +2,20 @@ using System;
 
 namespace ZenithOptimizer.Services.Sniper
 {
-    /// <summary>
-    /// Optical corridor scanning engine for horizontal auction meter tracking.
-    /// Dual-element tracking: dynamically identifies shifting sweet-spot zones (Green, Gold, Cyan, etc.)
-    /// and tracks oscillating vertical needles via Luminance Edge Contrast (dL/dx) and RAM buffer scanning.
-    /// </summary>
     public static class TrackCorridorScanner
     {
+        private static readonly int[] NeedleYOffsets = { 0, -3, 3 };
+        private static readonly int[] ZoneYOffsets = { 0, -4, 4, -8, 8 };
+        [ThreadStatic] private static int[] _lumScratch;
+
         public static bool IsWhiteNeedlePixel(int r, int g, int b)
         {
-            return r >= 210 && g >= 210 && b >= 210 &&
-                   Math.Abs(r - g) <= 35 && Math.Abs(r - b) <= 35 && Math.Abs(g - b) <= 35;
+            return r >= 210 && g >= 210 && b >= 210 && Math.Abs(r - g) <= 35 && Math.Abs(r - b) <= 35 && Math.Abs(g - b) <= 35;
         }
 
         public static int ComputeLuminance(uint pixel)
         {
-            int r = (int)(pixel & 0xFF), g = (int)((pixel >> 8) & 0xFF), b = (int)((pixel >> 16) & 0xFF);
-            return (int)(0.299 * r + 0.587 * g + 0.114 * b + 0.5);
+            return (int)(0.299 * (pixel & 0xFF) + 0.587 * ((pixel >> 8) & 0xFF) + 0.114 * ((pixel >> 16) & 0xFF) + 0.5);
         }
 
         public static bool DetectNeedleLuminanceGradient(uint[] buffer, int width, int height, out int needleX)
@@ -27,20 +24,16 @@ namespace ZenithOptimizer.Services.Sniper
             if (buffer == null || width < 7 || height < 1 || buffer.Length < width * height) return false;
 
             int centerY = height / 2;
-            int[] yOffsets = new int[] { 0, -3, 3 };
+            int[] avgL = _lumScratch;
+            if (avgL == null || avgL.Length < width) avgL = _lumScratch = new int[width];
 
-            int[] avgL = new int[width];
             for (int x = 0; x < width; x++)
             {
                 int sum = 0, count = 0;
-                for (int i = 0; i < yOffsets.Length; i++)
+                for (int i = 0; i < NeedleYOffsets.Length; i++)
                 {
-                    int y = centerY + yOffsets[i];
-                    if (y >= 0 && y < height)
-                    {
-                        uint p = buffer[y * width + x];
-                        if (p != 0xFFFFFFFF) { sum += ComputeLuminance(p); count++; }
-                    }
+                    int y = centerY + NeedleYOffsets[i];
+                    if (y >= 0 && y < height) { uint p = buffer[y * width + x]; if (p != 0xFFFFFFFF) { sum += ComputeLuminance(p); count++; } }
                 }
                 avgL[x] = count > 0 ? (sum / count) : 0;
             }
@@ -48,239 +41,137 @@ namespace ZenithOptimizer.Services.Sniper
             int maxContrast = 0, bestX = -1;
             for (int x = 3; x < width - 3; x++)
             {
-                int c2 = 2 * avgL[x] - avgL[x - 2] - avgL[x + 2];
-                int c3 = 2 * avgL[x] - avgL[x - 3] - avgL[x + 3];
-                int contrast = Math.Max(c2, c3);
-                if (contrast > maxContrast) { maxContrast = contrast; bestX = x; }
+                int c = Math.Max(2 * avgL[x] - avgL[x - 2] - avgL[x + 2], 2 * avgL[x] - avgL[x - 3] - avgL[x + 3]);
+                if (c > maxContrast) { maxContrast = c; bestX = x; }
             }
 
             if (maxContrast >= 22 && bestX >= 0)
             {
-                long weightSum = 0, weightedPos = 0;
+                long wSum = 0, wPos = 0;
                 for (int i = -1; i <= 1; i++)
                 {
                     int cx = bestX + i;
-                    if (cx >= 3 && cx < width - 3)
-                    {
-                        int c = Math.Max(2 * avgL[cx] - avgL[cx - 2] - avgL[cx + 2], 2 * avgL[cx] - avgL[cx - 3] - avgL[cx + 3]);
-                        if (c > 0) { weightSum += c; weightedPos += (long)cx * c; }
-                    }
+                    if (cx < 3 || cx >= width - 3) continue;
+                    int c = Math.Max(2 * avgL[cx] - avgL[cx - 2] - avgL[cx + 2], 2 * avgL[cx] - avgL[cx - 3] - avgL[cx + 3]);
+                    if (c > 0) { wSum += c; wPos += (long)cx * c; }
                 }
-                needleX = weightSum > 0 ? (int)(weightedPos / weightSum) : bestX;
+                needleX = wSum > 0 ? (int)(wPos / wSum) : bestX;
                 return true;
             }
 
-            long whiteSumX = 0;
-            int whiteCount = 0;
+            long whiteSum = 0; int whiteCnt = 0;
             for (int x = 0; x < width; x++)
-            {
-                for (int i = 0; i < yOffsets.Length; i++)
+                for (int i = 0; i < NeedleYOffsets.Length; i++)
                 {
-                    int y = centerY + yOffsets[i];
-                    if (y >= 0 && y < height)
-                    {
-                        uint p = buffer[y * width + x];
-                        if (IsWhiteNeedlePixel((int)(p & 0xFF), (int)((p >> 8) & 0xFF), (int)((p >> 16) & 0xFF)))
-                        {
-                            whiteSumX += x;
-                            whiteCount++;
-                        }
-                    }
+                    int y = centerY + NeedleYOffsets[i];
+                    if (y < 0 || y >= height) continue;
+                    uint p = buffer[y * width + x];
+                    if (IsWhiteNeedlePixel((int)(p & 0xFF), (int)((p >> 8) & 0xFF), (int)((p >> 16) & 0xFF))) { whiteSum += x; whiteCnt++; }
                 }
-            }
-            if (whiteCount > 0) { needleX = (int)(whiteSumX / whiteCount); return true; }
+            if (whiteCnt > 0) { needleX = (int)(whiteSum / whiteCnt); return true; }
             return false;
         }
 
-        public static bool ScanCorridorBuffer(
-            uint[] buffer, int width, int height, Func<int, int, int, bool> isMatch,
-            out int zoneLeft, out int zoneRight, out int needleX)
+        public static bool ScanCorridorBuffer(uint[] buffer, int width, int height, Func<int, int, int, bool> isMatch, out int zoneLeft, out int zoneRight, out int needleX)
         {
-            zoneLeft = width / 2;
-            zoneRight = width / 2;
-            needleX = width / 2;
-
+            zoneLeft = zoneRight = needleX = width / 2;
             if (buffer == null || width <= 0 || height <= 0 || buffer.Length < width * height) return false;
 
-            int centerY = height / 2, halfH = height / 2;
-            int minX = int.MaxValue, maxX = int.MinValue, matchCount = 0;
-            int[] yOffsets = new int[] { 0, -4, 4, -8, 8 };
-
-            for (int yi = 0; yi < yOffsets.Length; yi++)
+            int centerY = height / 2, minX = int.MaxValue, maxX = int.MinValue, matchCount = 0;
+            for (int yi = 0; yi < ZoneYOffsets.Length; yi++)
             {
-                int currY = centerY + yOffsets[yi];
-                if (currY < centerY - halfH || currY > centerY + halfH || currY < 0 || currY >= height) continue;
-
-                int rowOffset = currY * width;
-                for (int currX = 0; currX < width; currX += 2)
+                int cy = centerY + ZoneYOffsets[yi];
+                if (cy < 0 || cy >= height) continue;
+                int row = cy * width;
+                for (int cx = 0; cx < width; cx += 2)
                 {
-                    uint pixel = buffer[rowOffset + currX];
-                    if (pixel == 0xFFFFFFFF) continue;
-
-                    int r = (int)(pixel & 0xFF), g = (int)((pixel >> 8) & 0xFF), b = (int)((pixel >> 16) & 0xFF);
-                    if (isMatch != null && isMatch(r, g, b))
+                    uint px = buffer[row + cx];
+                    if (px == 0xFFFFFFFF) continue;
+                    if (isMatch != null && isMatch((int)(px & 0xFF), (int)((px >> 8) & 0xFF), (int)((px >> 16) & 0xFF)))
                     {
-                        if (currX < minX) minX = currX;
-                        if (currX > maxX) maxX = currX;
+                        if (cx < minX) minX = cx;
+                        if (cx > maxX) maxX = cx;
                         matchCount++;
                     }
                 }
                 if (matchCount >= 4 && yi == 0) break;
             }
 
-            bool hasZone = (matchCount > 0 && minX <= maxX);
+            bool hasZone = matchCount > 0 && minX <= maxX;
             if (hasZone) { zoneLeft = minX; zoneRight = maxX; }
-
             bool hasNeedle = DetectNeedleLuminanceGradient(buffer, width, height, out needleX);
             if (!hasNeedle && hasZone) needleX = (zoneLeft + zoneRight) / 2;
-
             return hasZone || hasNeedle;
         }
 
-        public static bool ScanStorageHuntersMeter(
-            uint[] buffer, int centerX, int centerY, int corridorWidth, int corridorHeight,
-            Func<int, int, int, bool> isTargetMatch,
-            out int zoneLeft, out int zoneRight, out int needleX, out bool isInsideSweetSpot)
+        public static bool ScanStorageHuntersMeter(uint[] buffer, int centerX, int centerY, int cw, int ch, Func<int, int, int, bool> isTargetMatch, out int zoneLeft, out int zoneRight, out int needleX, out bool isInsideSweetSpot)
         {
-            int relZL, relZR, relNeedle;
-            bool detected = ScanCorridorBuffer(buffer, corridorWidth, corridorHeight, isTargetMatch, out relZL, out relZR, out relNeedle);
-
-            int startX = centerX - corridorWidth / 2;
-            zoneLeft = startX + relZL;
-            zoneRight = startX + relZR;
-            needleX = startX + relNeedle;
-
-            if (relZR > relZL)
-            {
-                isInsideSweetSpot = (needleX >= zoneLeft && needleX <= zoneRight);
-                return true;
-            }
-            isInsideSweetSpot = false;
-            return detected;
+            int rZL, rZR, rN;
+            bool det = ScanCorridorBuffer(buffer, cw, ch, isTargetMatch, out rZL, out rZR, out rN);
+            int startX = centerX - cw / 2;
+            zoneLeft = startX + rZL; zoneRight = startX + rZR; needleX = startX + rN;
+            isInsideSweetSpot = rZR > rZL && needleX >= zoneLeft && needleX <= zoneRight;
+            return rZR > rZL || det;
         }
 
-        public static bool ScanCorridorForTarget(
-            Func<int, int, uint> pixelSampler, int centerX, int centerY, int corridorWidth, int corridorHeight,
-            int step, Func<int, int, int, bool> isTargetMatch, out int targetX, out int targetY)
+        public static bool ScanCorridorForTarget(Func<int, int, uint> sampler, int cx, int cy, int cw, int ch, int step, Func<int, int, int, bool> isMatch, out int targetX, out int targetY)
         {
-            int zLeft, zRight;
-            bool found = ScanCorridorForZone(pixelSampler, centerX, centerY, corridorWidth, corridorHeight, step, isTargetMatch, out zLeft, out zRight, out targetY);
-            targetX = found ? (zLeft + zRight) / 2 : centerX;
+            int zl, zr;
+            bool found = ScanCorridorForZone(sampler, cx, cy, cw, ch, step, isMatch, out zl, out zr, out targetY);
+            targetX = found ? (zl + zr) / 2 : cx;
             return found;
         }
 
-        public static bool ScanCorridorForZone(
-            Func<int, int, uint> pixelSampler, int centerX, int centerY, int corridorWidth, int corridorHeight,
-            int step, Func<int, int, int, bool> isTargetMatch, out int zoneLeft, out int zoneRight, out int targetY)
+        public static bool ScanCorridorForZone(Func<int, int, uint> sampler, int cx, int cy, int cw, int ch, int step, Func<int, int, int, bool> isMatch, out int zoneLeft, out int zoneRight, out int targetY)
         {
-            zoneLeft = centerX;
-            zoneRight = centerX;
-            targetY = centerY;
-
-            if (pixelSampler == null || corridorWidth <= 0 || corridorHeight <= 0) return false;
+            zoneLeft = zoneRight = cx; targetY = cy;
+            if (sampler == null || cw <= 0 || ch <= 0) return false;
             if (step < 1) step = 4;
 
-            int halfW = corridorWidth / 2, halfH = corridorHeight / 2;
-            int startX = centerX - halfW, endX = centerX + halfW;
-            int minX = int.MaxValue, maxX = int.MinValue, matchCount = 0;
-            long sumY = 0;
-            int[] yOffsets = new int[] { 0, -4, 4, -8, 8 };
-
-            for (int yi = 0; yi < yOffsets.Length; yi++)
+            int halfW = cw / 2, halfH = ch / 2, startX = cx - halfW, endX = cx + halfW;
+            int minX = int.MaxValue, maxX = int.MinValue, count = 0; long sumY = 0;
+            for (int yi = 0; yi < ZoneYOffsets.Length; yi++)
             {
-                int currY = centerY + yOffsets[yi];
-                if (currY < centerY - halfH || currY > centerY + halfH) continue;
-
-                for (int currX = startX; currX <= endX; currX += step)
+                int y = cy + ZoneYOffsets[yi];
+                if (y < cy - halfH || y > cy + halfH) continue;
+                for (int x = startX; x <= endX; x += step)
                 {
-                    try
-                    {
-                        uint pixel = pixelSampler(currX, currY);
-                        if (pixel == 0xFFFFFFFF) continue;
-
-                        int r = (int)(pixel & 0xFF), g = (int)((pixel >> 8) & 0xFF), b = (int)((pixel >> 16) & 0xFF);
-                        if (isTargetMatch(r, g, b))
-                        {
-                            if (currX < minX) minX = currX;
-                            if (currX > maxX) maxX = currX;
-                            sumY += currY;
-                            matchCount++;
-                        }
-                    }
-                    catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                    uint px = sampler(x, y);
+                    if (px != 0xFFFFFFFF && isMatch((int)(px & 0xFF), (int)((px >> 8) & 0xFF), (int)((px >> 16) & 0xFF)))
+                    { if (x < minX) minX = x; if (x > maxX) maxX = x; sumY += y; count++; }
                 }
-                if (matchCount >= 4 && yi == 0) break;
+                if (count >= 4 && yi == 0) break;
             }
-
-            if (matchCount > 0 && minX <= maxX)
-            {
-                zoneLeft = minX;
-                zoneRight = maxX;
-                targetY = (int)(sumY / matchCount);
-                return true;
-            }
+            if (count > 0 && minX <= maxX) { zoneLeft = minX; zoneRight = maxX; targetY = (int)(sumY / count); return true; }
             return false;
         }
 
-        public static bool ScanCorridorForNeedle(
-            Func<int, int, uint> pixelSampler, int centerX, int centerY, int corridorWidth, int corridorHeight,
-            int step, out int needleX)
+        public static bool ScanCorridorForNeedle(Func<int, int, uint> sampler, int cx, int cy, int cw, int ch, int step, out int needleX)
         {
-            needleX = centerX;
-            if (pixelSampler == null || corridorWidth <= 0 || corridorHeight <= 0) return false;
+            needleX = cx;
+            if (sampler == null || cw <= 0 || ch <= 0) return false;
             if (step < 1) step = 2;
-
-            int halfW = corridorWidth / 2;
-            int startX = centerX - halfW, endX = centerX + halfW;
-            long sumX = 0;
-            int matchCount = 0;
-            int[] yOffsets = new int[] { 0, -3, 3 };
-
-            for (int yi = 0; yi < yOffsets.Length; yi++)
+            int startX = cx - cw / 2, endX = cx + cw / 2, count = 0; long sumX = 0;
+            for (int yi = 0; yi < NeedleYOffsets.Length; yi++)
             {
-                int currY = centerY + yOffsets[yi];
-                for (int currX = startX; currX <= endX; currX += step)
+                int y = cy + NeedleYOffsets[yi];
+                for (int x = startX; x <= endX; x += step)
                 {
-                    try
-                    {
-                        uint pixel = pixelSampler(currX, currY);
-                        if (pixel == 0xFFFFFFFF) continue;
-
-                        int r = (int)(pixel & 0xFF), g = (int)((pixel >> 8) & 0xFF), b = (int)((pixel >> 16) & 0xFF);
-                        if (IsWhiteNeedlePixel(r, g, b))
-                        {
-                            sumX += currX;
-                            matchCount++;
-                        }
-                    }
-                    catch (Exception exDiag) { System.Diagnostics.Debug.WriteLine(exDiag.Message); }
+                    uint px = sampler(x, y);
+                    if (px != 0xFFFFFFFF && IsWhiteNeedlePixel((int)(px & 0xFF), (int)((px >> 8) & 0xFF), (int)((px >> 16) & 0xFF))) { sumX += x; count++; }
                 }
-                if (matchCount >= 2 && yi == 0) break;
+                if (count >= 2 && yi == 0) break;
             }
-
-            if (matchCount > 0)
-            {
-                needleX = (int)(sumX / matchCount);
-                return true;
-            }
+            if (count > 0) { needleX = (int)(sumX / count); return true; }
             return false;
         }
 
-        public static bool ScanStorageHuntersMeter(
-            Func<int, int, uint> pixelSampler, int centerX, int centerY, int corridorWidth, int corridorHeight,
-            int step, Func<int, int, int, bool> isTargetMatch,
-            out int zoneLeft, out int zoneRight, out int needleX, out bool isInsideSweetSpot)
+        public static bool ScanStorageHuntersMeter(Func<int, int, uint> sampler, int cx, int cy, int cw, int ch, int step, Func<int, int, int, bool> isMatch, out int zl, out int zr, out int nx, out bool inside)
         {
-            bool hasZone = ScanCorridorForZone(pixelSampler, centerX, centerY, corridorWidth, corridorHeight, step, isTargetMatch, out zoneLeft, out zoneRight, out centerY);
-            bool hasNeedle = ScanCorridorForNeedle(pixelSampler, centerX, centerY, corridorWidth, corridorHeight, Math.Max(1, step / 2), out needleX);
-
-            if (hasZone && hasNeedle)
-            {
-                isInsideSweetSpot = (needleX >= zoneLeft && needleX <= zoneRight);
-                return true;
-            }
-            isInsideSweetSpot = false;
-            return hasZone || hasNeedle;
+            bool z = ScanCorridorForZone(sampler, cx, cy, cw, ch, step, isMatch, out zl, out zr, out cy);
+            bool n = ScanCorridorForNeedle(sampler, cx, cy, cw, ch, Math.Max(1, step / 2), out nx);
+            inside = z && n && nx >= zl && nx <= zr;
+            return z || n;
         }
     }
 }
