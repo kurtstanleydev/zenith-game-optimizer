@@ -1,11 +1,20 @@
-```text
-███████╗███████╗███╗   ██╗██╗████████╗██╗  ██╗
-╚══███╔╝██╔════╝████╗  ██║██║╚══██╔══╝██║  ██║
-  ███╔╝ █████╗  ██╔██╗ ██║██║   ██║   ███████║   v3.4.0 · C# WPF (.NET 4.8 x64)
- ███╔╝  ██╔══╝  ██║╚██╗██║██║   ██║   ██╔══██║   Native Windows Game Performance Utility
-███████╗███████╗██║ ╚████║██║   ██║   ██║  ██║   <25 MB RAM · 0.500ms Timer · 0 NuGet
-╚══════╝╚══════╝╚═╝  ╚═══╝╚═╝   ╚═╝   ╚═╝  ╚═╝
-```
+<div align="center">
+
+<img src=".github/readme-banner.svg" alt="Zenith Game Optimizer v3.4.0 — Native Windows Performance Telemetry" width="100%" />
+
+<p>
+  <a href="#what-zenith-refuses-to-do">Anti-Bloat Pact</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#paddock-notes-per-game-tuners-servicestuners">Game Tuners</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#precision-instruments-built-in">Tools</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#architecture">Architecture</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#build-test--run">Build &amp; Run</a>
+</p>
+
+</div>
 
 Most "game boosters" are 300 MB Electron skins draped in fake neon speedometers that chew up more RAM than they free. **Zenith** goes the opposite direction: a lean, native Win32/WPF utility that fixes Windows timer stalls, background service contention, and game-specific scheduling bottlenecks — then gets out of the way in your system tray.
 

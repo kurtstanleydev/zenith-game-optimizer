@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 300" width="900" height="300" role="img" aria-label="Zenith Game Optimizer v3.4.0 — Native Windows Performance Telemetry">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0d10"/>
+      <stop offset="100%" stop-color="#13171d"/>
+    </linearGradient>
+    <linearGradient id="gridFade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </linearGradient>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+      .mono { font-family: 'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+      @keyframes drawLine { 0% { stroke-dashoffset: 420; } 100% { stroke-dashoffset: 0; } }
+      @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+      .trace { stroke-dasharray: 420; animation: drawLine 2.4s ease-out forwards; }
+      .liveDot { animation: pulse 1.8s ease-in-out infinite; }
+    </style>
+  </defs>
+
+  <rect width="900" height="300" rx="14" fill="url(#bg)"/>
+  <!-- Precision Hairline Grid -->
+  <g stroke="#1f252e" stroke-width="1">
+    <line x1="0" y1="60" x2="900" y2="60"/>
+    <line x1="0" y1="246" x2="900" y2="246"/>
+    <line x1="450" y1="60" x2="450" y2="246"/>
+  </g>
+
+  <!-- Top Telemetry Header -->
+  <circle cx="34" cy="30" r="4.5" fill="#10b981" class="liveDot"/>
+  <text x="48" y="34" fill="#e2e8f0" font-size="12" font-weight="700" letter-spacing="2" class="mono">ZENITH // v3.4.0</text>
+  <text x="206" y="34" fill="#64748b" font-size="11" class="mono">WPF · .NET 4.8 x64 · WIN32 / DWM</text>
+  <rect x="692" y="18" width="180" height="24" rx="4" fill="#0d261e" stroke="#10b981" stroke-opacity="0.5"/>
+  <text x="712" y="34" fill="#6ee7b7" font-size="10.5" font-weight="700" class="mono">100% ANTI-CHEAT SAFE</text>
+
+  <!-- Left: Bold Engineering Statement -->
+  <text x="34" y="114" fill="#f8fafc" font-size="38" font-weight="800" letter-spacing="-1" class="sans">Zero Bloat.</text>
+  <text x="34" y="154" fill="#10b981" font-size="38" font-weight="800" letter-spacing="-1" class="sans">0.500 ms Pacing.</text>
+  <text x="34" y="184" fill="#94a3b8" font-size="13" class="sans">Native Windows optimizer for Valorant, League, Tekken,</text>
+  <text x="34" y="203" fill="#94a3b8" font-size="13" class="sans">Wuthering Waves, Roblox &amp; MLBB (BlueStacks).</text>
+  <text x="34" y="230" fill="#64748b" font-size="10.5" class="mono">NO DLL INJECTION · NO MEMORY READS · NO ELECTRON</text>
+
+  <!-- Right: Frametime Oscilloscope -->
+  <text x="476" y="88" fill="#94a3b8" font-size="10.5" letter-spacing="1.2" class="mono">WINDOWS TIMER QUANTUM &amp; FRAMETIME TRACE</text>
+
+  <!-- Graph Frame -->
+  <rect x="476" y="100" width="396" height="126" rx="8" fill="#080a0d" stroke="#232a35"/>
+  <line x1="476" y1="142" x2="872" y2="142" stroke="#181e26" stroke-dasharray="3 4"/>
+  <line x1="476" y1="184" x2="872" y2="184" stroke="#181e26" stroke-dasharray="3 4"/>
+
+  <!-- Before Jitter Trace (Red) -->
+  <polyline points="484,158 504,132 520,166 542,118 560,160 584,126 604,162 626,120 644,156"
+    fill="none" stroke="#f43f5e" stroke-width="2" opacity="0.85"/>
+  <text x="488" y="116" fill="#fda4af" font-size="9.5" class="mono">STOCK: 15.625ms JITTER</text>
+
+  <!-- Transition Divider -->
+  <line x1="646" y1="104" x2="646" y2="222" stroke="#334155" stroke-dasharray="4 3"/>
+
+  <!-- After Zenith Flat Trace (Emerald) -->
+  <path d="M 648 184 L 864 184 L 864 222 L 648 222 Z" fill="url(#gridFade)"/>
+  <polyline points="648,184 680,183 712,184 744,184 776,183 808,184 840,184 864,184"
+    fill="none" stroke="#10b981" stroke-width="2.5" class="trace"/>
+  <text x="658" y="116" fill="#6ee7b7" font-size="9.5" font-weight="700" class="mono">ZENITH: 0.500ms LOCKED</text>
+
+  <!-- Bottom 4 Spec Cells -->
+  <g font-size="11" class="mono">
+    <text x="34" y="278" fill="#64748b">RAM CEILING:</text>
+    <text x="122" y="278" fill="#f8fafc" font-weight="700">&lt;25 MB</text>
+
+    <text x="220" y="278" fill="#64748b">IDLE CPU:</text>
+    <text x="288" y="278" fill="#f8fafc" font-weight="700">&lt;0.1%</text>
+
+    <text x="380" y="278" fill="#64748b">NUGET PKGS:</text>
+    <text x="466" y="278" fill="#10b981" font-weight="700">0</text>
+
+    <text x="530" y="278" fill="#64748b">COMPLIANCE:</text>
+    <text x="618" y="278" fill="#f8fafc" font-weight="700">VANGUARD · ACE · HYPERION · EAC</text>
+  </g>
+</svg>
