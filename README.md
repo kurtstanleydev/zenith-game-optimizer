@@ -1,70 +1,84 @@
-# Zenith Game Optimizer
+```text
+███████╗███████╗███╗   ██╗██╗████████╗██╗  ██╗
+╚══███╔╝██╔════╝████╗  ██║██║╚══██╔══╝██║  ██║
+  ███╔╝ █████╗  ██╔██╗ ██║██║   ██║   ███████║   v3.4.0 · Win32 / WPF (.NET 4.8 x64)
+ ███╔╝  ██╔══╝  ██║╚██╗██║██║   ██║   ██╔══██║   Native Windows Game Performance Utility
+███████╗███████╗██║ ╚████║██║   ██║   ██║  ██║   Zero Injection · Zero NuGet · <25 MB RAM
+╚══════╝╚══════╝╚═╝  ╚═══╝╚═╝   ╚═╝   ╚═╝  ╚═╝
+```
 
-A clean, minimalist, lightweight, and 100% non-invasive Windows game performance optimizer designed specifically for competitive games like **Valorant, League of Legends, Tekken 7, and Mobile Legends (via BlueStacks)**.
+**Zenith Game Optimizer** is a native C# / WPF desktop utility that eliminates frame-pacing jitter, background service contention, and Windows timer quantum stalls across competitive PC and emulator titles — without touching game memory, injecting DLLs, or bloating RAM like Electron dashboards.
 
-Zenith eliminates frame pacing jitter, micro-stutters, and input lag **without lowering graphic settings, without injecting code, and without risking anti-cheat penalties**.
+## Engineering Spec Sheet
 
----
+| Invariant | Guarantee |
+| :--- | :--- |
+| **Runtime Footprint** | `< 25 MB` working set (target `<= 10 MB` trimmed in tray) |
+| **Idle CPU Overhead** | `< 0.1%` via native Win32 `GetSystemTimes` sampling |
+| **Timer Resolution** | `0.500 ms` multimedia clock (`NtSetTimerResolution` + `timeBeginPeriod(1)`) |
+| **External Dependencies** | **0 NuGet packages** — pure .NET Framework 4.8 + native Win32 / DWM P/Invoke |
+| **Anti-Cheat Compliance** | **100% External** — strictly compliant with Vanguard, Hyperion (Byfron), ACE, EAC, BattlEye, and VAC |
+| **Reversibility** | 1-click restore reverts power plan, process priority, timer quantum, and network settings |
 
-## ⚡ What Makes Zenith Different?
+## Per-Game Optimization Tuners (`Services/Tuners/`)
 
-1. **No Vibecoded / Cyberpunk Gimmicks**: No glowing neon RGB clutter or fake speedometers. Pure dark-slate minimalist UI designed with native DirectX acceleration.
-2. **Zero Bloat (76 KB Executable)**: Built in native C# on top of Windows .NET Framework. Drops to ~12–25 MB RAM when minimized (unlike Electron apps that consume 200+ MB).
-3. **Persistent System Tray Mode**: Closing the window (`[X]`) keeps Zenith running quietly in the Windows notification tray without interrupting optimizations. Right-click the tray icon to open the dashboard, trim background RAM, restore defaults, or exit.
-4. **100% Anti-Cheat Safe (Riot Vanguard Compliant)**:
-   - **Zero DLL injection**
-   - **Zero process memory reading or hooking**
-   - Operates strictly through legitimate Windows OS scheduling, kernel multimedia timers, and power schemes.
-5. **1-Click Safety Revert**: All power, priority, timer, and registry settings can be restored to Windows factory defaults with a single click.
+Every supported title runs a dedicated `IGameTuner` strategy (`Apply`, `Restore`, `GetStatus`) dispatched by `GameSpecificTunerService`:
 
----
+| Game / Engine | Tuner Class | Strategy Highlights |
+| :--- | :--- | :--- |
+| **Wuthering Waves** *(UE4 / DX12)* | `WutheringWavesTuner` | Kuro/Steam/Epic launcher detection, ACE-safe memory protection, engine pacing without touching protected memory |
+| **Valorant** | `ValorantTuner` | `0.500 ms` timer sync, `AboveNormal` render priority + `PriorityBoost`, strict Riot Vanguard compliance |
+| **League of Legends** | `LeagueTuner` | Isolates teamfight frame scheduling from background OS contention |
+| **Tekken 7 & 8** | `TekkenTuner` | High/Ultimate power plan + DPC spike reduction for locked `16.66 ms` (60.00 FPS) fighting frame data |
+| **Mobile Legends** *(BlueStacks)* | `BlueStacksTuner` | Leaves vCPU core affinity unconstrained so `dwm.exe` never starves; blocks aggressive RAM eviction on active VMs |
+| **Roblox** | `RobloxTuner` | Zero-drawback engine tuning that preserves visual clarity + dedicated Game Tools integration |
+| **Custom / Standalone Titles** | `OtherGamesTuner` | Drag-and-drop custom game library, auto-extracted Shell32 icons, and automatic Steam/Riot/BlueStacks detection |
 
-## 🎮 Game-Specific Optimization Profiles
+## Built-In Esports & Telemetry Tools
 
-### 1. Mobile Legends: Bang Bang via BlueStacks (`HD-Player.exe`)
-- **Bottleneck**: Android VM hypervisors have complex internal thread schedulers. Constraining affinity or setting `High` priority chokes the Windows Desktop Window Manager (`dwm.exe`) and audio engine, causing stuttering. Purging RAM during gameplay forces the guest VM to page fault.
-- **Zenith Optimization**:
-  - **Unconstrained Core Affinity**: Allows BlueStacks to schedule its vCPUs across all host threads freely.
-  - **AboveNormal Priority with PriorityBoost**: Prioritizes Mobile Legends render threads over background tasks without starving the DWM display compositor.
-  - **0.500 ms Multimedia Timer**: Guarantees microsecond input dispatch without frame pacing jitter.
-  - **Memory Protection**: Strictly prevents memory eviction on running emulators.
+- **Zero-Focus-Steal DWM FPS Meter (`FpsMeterService` + `FpsMeterOverlay`)** — Background `DwmFlush` pacing thread with EMA smoothing so frametime and FPS digits remain readable without visual flutter.
+- **Optical Corridor Bid Sniper (`Services/Sniper/` + `UI/Sniper/`)** — External GDI/DIB screen-sampling tool (`CorridorDibCapture`, `TrackCorridorScanner`, `ColorClassifier`, `ClickDispatchEngine`) with hollow transparent HUD apertures so the sensor never reads Zenith's own overlay.
+- **Safe RAM Purge & Network Tweaks** — Trims idle background apps while protecting active games, emulators, and HID/USB peripherals; optional `TCPNoDelay` / `TcpAckFrequency` tuning and USB selective-suspend protection.
+- **Tray-Resident Workflow** — Closing the window keeps Zenith active in the Windows system tray with right-click quick actions and zero-allocation theme switching.
 
-### 2. Valorant (`VALORANT-Win64-Shipping.exe`)
-- **Bottleneck**: CPU frame dispatch jitter and cross-core cache latency.
-- **Zenith Optimization**:
-  - 0.500 ms Multimedia Timer: Synchronizes input polling with render dispatch.
-  - AboveNormal render thread priority with PriorityBoost.
-  - Full Vanguard compliance: Does not touch or inspect game memory.
+## Architecture
 
-### 3. League of Legends (`League of Legends.exe`)
-- **Bottleneck**: Teamfight micro-stutters caused by background service contention.
-- **Zenith Optimization**:
-  - Elevates process priority above background services.
-  - 0.500 ms Multimedia Timer for instant ability cast responsiveness.
+```mermaid
+flowchart LR
+  Config["settings.json<br/>(Cold Storage)"] --> Services
+  subgraph Services["Runtime Service Singletons (.Instance)"]
+    PM["ProcessMonitorService<br/>+ Telemetry / Optimization"]
+    TR["TimerResolutionEngine<br/>(0.500ms NtSetTimerResolution)"]
+    GT["GameSpecificTunerService<br/>(IGameTuner Strategy Router)"]
+    FM["FpsMeterService<br/>(Background DwmFlush)"]
+    MP["MemoryPurgeService<br/>& NetworkOptimizer"]
+    SN["RobloxBidSniperService<br/>(DIB Optical Scanner)"]
+  end
+  Services --> UI["Stateless WPF Dashboard &<br/>Hollow Click-Through Overlays"]
+```
 
-### 4. Tekken 7 & 8 (`TekkenGame-Win64-Shipping.exe`, `Polaris-Win64-Shipping.exe`)
-- **Bottleneck**: Fighting game physics and frame data are strictly hardcoded to 60.00 FPS. Any frame drop results in dropped punishes or input queue delays.
-- **Zenith Optimization**:
-  - Eliminates DPC latency spikes by disabling CPU core parking and switching to High/Ultimate Performance scheme.
-  - Strict 16.66ms frame delivery pacing.
+## Anti-Cheat Boundary
 
----
+Zenith never calls `VirtualAllocEx`, `WriteProcessMemory`, `CreateRemoteThread`, or `OpenProcess` with `PROCESS_VM_READ` / `PROCESS_VM_WRITE` / `PROCESS_ALL_ACCESS`. All features operate strictly via standard OS scheduling, official config hooks, and external Win32/DWM APIs.
 
-## 🛠 Features & Capabilities
+## Build, Test & Run
 
-- **Automatic Game Detection**: Targeted process scanning with zero CPU overhead (<0.001 ms via Win32 `GetSystemTimes`).
-- **0.500 ms Timer Engine**: Calls native `NtSetTimerResolution` and `timeBeginPeriod(1)` to lower Windows timer resolution from 15.625 ms down to 0.500 ms.
-- **Safe RAM Cleaner**: Trims inactive background applications (Chrome, Discord, Spotify) while strictly protecting active games and emulators.
-- **TCP Latency Optimizer**: Optional Nagle's algorithm disabling (`TCPNoDelay` & `TcpAckFrequency`) to eliminate network packet bundling delays.
-- **Dynamic Power Plan**: Automatically switches Windows to High Performance during gameplay and restores Balanced on exit to conserve power and heat.
-- **System Tray Resident**: Minimizes and stays active in the background when the window is closed.
+### Run Prebuilt Release
 
----
+```powershell
+git clone https://github.com/kurtstanleydev/zenith-game-optimizer.git
+cd zenith-game-optimizer
+.\Launch-Zenith.bat
+# or directly:
+.\bin\Release\ZenithOptimizer.exe
+```
 
-## 🚀 How to Run
+### Build from Source (Windows / .NET Framework 4.8)
 
-1. Open the project folder:
-   `C:\Users\acost\.gemini\antigravity\scratch\zenith-game-optimizer`
-2. Double-click `Launch-Zenith.bat` or run:
-   `bin\Release\ZenithOptimizer.exe`
-3. When you close the window, Zenith will remain active in your system tray. Right-click the tray icon to open or exit.
+```powershell
+msbuild ZenithOptimizer.csproj /p:Configuration=Release /p:Platform=x64
+```
+
+### Run the Built-In Verification Suite
+
+Compile and run [`ZenithTests.cs`](ZenithTests.cs) against the release build to verify working-set ceilings, timer pacing, tuner contracts, and overlay invariants.
